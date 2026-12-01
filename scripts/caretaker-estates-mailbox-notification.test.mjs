@@ -195,8 +195,8 @@ describe('estates mailbox email', () => {
     )
   })
 
-  it('sends new Fire Safety notifications to Building Safety', () => {
-    assert.equal(FIRE_SAFETY_RECIPIENT_EMAIL, 'Buildingsafety@croydon.gov.uk')
+  it('sends new Fire Safety notifications to Fire Safety', () => {
+    assert.equal(FIRE_SAFETY_RECIPIENT_EMAIL, 'Firesafety@croydon.gov.uk')
     assert.notEqual(FIRE_SAFETY_RECIPIENT_EMAIL.toLowerCase(), 'simon.roice@croydon.gov.uk')
   })
 
