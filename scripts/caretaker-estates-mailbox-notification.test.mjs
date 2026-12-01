@@ -5,6 +5,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
+import { FIRE_SAFETY_RECIPIENT_EMAIL } from '../lib/fire-safety-recipient.js'
 import { CROYDON_HOUSING_LOGO_PUBLIC_PATH } from '../lib/logo-branding.js'
 import {
   CARETAKER_ESTATES_MAILBOX_EMAIL,
@@ -194,9 +195,15 @@ describe('estates mailbox email', () => {
     )
   })
 
+  it('sends new Fire Safety notifications to Building Safety', () => {
+    assert.equal(FIRE_SAFETY_RECIPIENT_EMAIL, 'Buildingsafety@croydon.gov.uk')
+    assert.notEqual(FIRE_SAFETY_RECIPIENT_EMAIL.toLowerCase(), 'simon.roice@croydon.gov.uk')
+  })
+
   it('is only for the existing estates mailbox', () => {
     assert.equal(isCaretakerEstatesMailboxEmail('HousingEstateServices@croydon.gov.uk'), true)
     assert.equal(isCaretakerEstatesMailboxEmail('simon.roice@croydon.gov.uk'), false)
+    assert.equal(isCaretakerEstatesMailboxEmail(FIRE_SAFETY_RECIPIENT_EMAIL), false)
     assert.equal(isCaretakerEstatesMailboxEmail('Tenancy.Service@croydon.gov.uk'), false)
     assert.equal(isCaretakerEstatesMailboxEmail('internalhousingrepairs@croydon.gov.uk'), false)
     assert.equal(isCaretakerEstatesMailboxEmail('caretaker@croydon.gov.uk'), false)
@@ -215,7 +222,8 @@ describe('send paths', () => {
       const source = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
       assert.match(source, /const CARETAKER_SECTION_2_EMAIL = 'housingestateservices@croydon\.gov\.uk'/)
       assert.match(source, /const CARETAKER_SECTION_3_EMAIL = 'Tenancy\.Service@croydon\.gov\.uk'/)
-      assert.match(source, /const CARETAKER_SECTION_5_EMAIL = 'simon\.roice@croydon\.gov\.uk'/)
+      assert.match(source, /const CARETAKER_SECTION_5_EMAIL = FIRE_SAFETY_RECIPIENT_EMAIL/)
+      assert.doesNotMatch(source, /simon\.roice@croydon\.gov\.uk/)
       assert.match(source, /const CARETAKER_SECTION_6_EMAIL = 'internalhousingrepairs@croydon\.gov\.uk'/)
       assert.match(source, /isCaretakerEstatesMailboxEmail\(to, CARETAKER_SECTION_2_EMAIL\)/)
       assert.match(source, /deliverCaretakerEstatesMailboxNotification/)
