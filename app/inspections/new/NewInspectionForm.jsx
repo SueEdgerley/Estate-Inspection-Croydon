@@ -43,6 +43,7 @@ import {
   ESTATE_WALKABOUT_TEMPLATE_ID,
 } from '@/lib/estate-walkabout-template'
 import LocationBlockSelector from '@/app/components/LocationBlockSelector'
+import { FIRE_SAFETY_RECIPIENT_EMAIL } from '@/lib/fire-safety-recipient'
 import { retiredBlockResumeNotice } from '@/lib/inspection-form-locations'
 import EstateWalkaboutNewInspectionForm from '@/app/components/estate-walkabout/EstateWalkaboutNewInspectionForm'
 import InspectionTemplateVersionDebugPanel from '@/app/components/debug/InspectionTemplateVersionDebugPanel'
@@ -545,7 +546,7 @@ function getCaretakerRecipientOptions(question, peopleOptions) {
 function getCaretakerFixedEmailDestination(question) {
   const category = String(question?.action_category || question?.category || '').toLowerCase()
   if (category === 'asb') return 'Tenancy.Service@croydon.gov.uk'
-  if (category === 'fire_safety') return 'simon.roice@croydon.gov.uk'
+  if (category === 'fire_safety') return FIRE_SAFETY_RECIPIENT_EMAIL
   if (category === 'repairs') return 'internalhousingrepairs@croydon.gov.uk'
   return ''
 }

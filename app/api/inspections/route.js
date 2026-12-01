@@ -91,6 +91,7 @@ import {
   WALKABOUT_BULK_REFUSE_EMAIL,
   WALKABOUT_BULK_REFUSE_QID,
 } from '@/lib/walkabout-email-notifications'
+import { FIRE_SAFETY_RECIPIENT_EMAIL } from '@/lib/fire-safety-recipient'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -98,7 +99,7 @@ export const dynamic = 'force-dynamic'
 const CARETAKER_SECTION_2_EMAIL = 'housingestateservices@croydon.gov.uk'
 const CARETAKER_SECTION_2_LOVE_CLEAN_STREETS_EMAIL = 'logged_in_user'
 const CARETAKER_SECTION_3_EMAIL = 'Tenancy.Service@croydon.gov.uk'
-const CARETAKER_SECTION_5_EMAIL = 'simon.roice@croydon.gov.uk'
+const CARETAKER_SECTION_5_EMAIL = FIRE_SAFETY_RECIPIENT_EMAIL
 const CARETAKER_SECTION_6_EMAIL = 'internalhousingrepairs@croydon.gov.uk'
 
 function escapeHtml(s) {

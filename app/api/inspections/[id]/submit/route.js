@@ -74,6 +74,7 @@ import {
 import { getRequestTrace, logAccessTrace, roleTrace, templateTrace } from '@/lib/access-trace'
 import { ROLE_CANNOT_SUBMIT_API_MESSAGE } from '@/lib/inspection-permission-messages'
 import { sendBulkRefuseWalkaboutEmail } from '@/lib/walkabout-email-notifications'
+import { FIRE_SAFETY_RECIPIENT_EMAIL } from '@/lib/fire-safety-recipient'
 import { resolveSubmittedInspectionEndTime } from '@/lib/walkabout-inspection-timing'
 
 export const runtime = 'nodejs'
@@ -81,7 +82,7 @@ export const dynamic = 'force-dynamic'
 
 const CARETAKER_SECTION_2_EMAIL = 'housingestateservices@croydon.gov.uk'
 const CARETAKER_SECTION_3_EMAIL = 'Tenancy.Service@croydon.gov.uk'
-const CARETAKER_SECTION_5_EMAIL = 'simon.roice@croydon.gov.uk'
+const CARETAKER_SECTION_5_EMAIL = FIRE_SAFETY_RECIPIENT_EMAIL
 const CARETAKER_SECTION_6_EMAIL = 'internalhousingrepairs@croydon.gov.uk'
 
 function escapeHtml(s) {
