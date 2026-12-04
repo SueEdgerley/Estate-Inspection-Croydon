@@ -39,7 +39,7 @@ import {
   tryGenerateAndStoreIssueJobCardPdf,
   formatDateGb,
 } from '@/lib/issue-job-card-upload'
-import { buildInspectionWhereConditions, joinSqlAnd } from '@/lib/inspection-filters'
+import { aliasInspectionWhereClause, buildInspectionWhereConditions, joinSqlAnd } from '@/lib/inspection-filters'
 import { queryInspectionRowsWithPdfColumnFallback } from '@/lib/inspection-list-query-pdf-fallback'
 import {
   getAppRoleContextForClerkUser,
@@ -1212,6 +1212,7 @@ export async function GET(request) {
       fallbackInspectorIds: scopeOwn ? identity.inspectorMatchValues : null,
     })
     const [whereText, whereParams] = joinSqlAnd(whereConditions)
+    const listWhere = aliasInspectionWhereClause(whereText)
     const limit = canListAll ? 200 : 100
     const limitPlaceholder = whereParams.length + 1
     const listPdfFragments = [
@@ -1238,7 +1239,7 @@ export async function GET(request) {
       FROM inspections i
       LEFT JOIN estates e ON e.id = i.estate_id
       LEFT JOIN blocks b ON b.id = i.block_id
-      WHERE ${whereText}
+      WHERE ${listWhere}
       ORDER BY i.submitted_at DESC NULLS LAST, i.created_at DESC
       LIMIT $${limitPlaceholder}`,
       [...whereParams, limit]

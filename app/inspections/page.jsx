@@ -766,7 +766,7 @@ export default function InspectionsListPage() {
                   Filter by location
                 </h2>
                 <p style={{ margin: '0 0 1rem 0', fontSize: '0.875rem', color: '#6b7280', lineHeight: 1.55 }}>
-                  Search text is matched against location labels (server-side).
+                  Search text is matched against the saved location label and the linked block name.
                 </p>
                 <div style={{ position: 'relative', maxWidth: '32rem' }}>
                   <span
