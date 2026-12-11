@@ -19,6 +19,7 @@ import OverviewTab from '@/app/components/analytics/OverviewTab'
 import BlockGradeViews from '@/app/components/analytics/BlockGradeViews'
 import TeamManagementSection from '@/app/components/analytics/TeamManagementSection'
 import GroundsLotsTab from '@/app/components/analytics/GroundsLotsTab'
+import WalkaboutPerformanceTab from '@/app/components/analytics/WalkaboutPerformanceTab'
 
 const TABS = [
   { id: 'overview', label: 'Overview' },
@@ -28,6 +29,7 @@ const TABS = [
   { id: 'performance', label: 'Performance' },
   { id: 'grades', label: 'C / D grades' },
   { id: 'grounds', label: 'Grounds lots' },
+  { id: 'walkabout', label: 'Walkabout performance' },
 ]
 
 function defaultQuarterYear() {
@@ -1080,6 +1082,8 @@ export default function AnalyticsPage() {
                 {tab === 'overview' && (
                   <OverviewTab overview={overview} trends={trends} management={management} />
                 )}
+
+                {tab === 'walkabout' && <WalkaboutPerformanceTab />}
 
                 {tab === 'grounds' && (
                   <GroundsLotsTab
