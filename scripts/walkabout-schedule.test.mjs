@@ -1,0 +1,435 @@
+/**
+ * Walkabout schedule: legacy import, stable IDs, matching, and quarterly figures.
+ * Run: node --test scripts/walkabout-schedule.test.mjs
+ */
+import { describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import ExcelJS from 'exceljs'
+import { matchBlock } from '../lib/walkabout-schedule/block-match.js'
+import { similarMeetingPoint } from '../lib/walkabout-schedule/meeting-points.js'
+import { groupLegacyOccurrences, groupStandardRecords } from '../lib/walkabout-schedule/group-schedule.js'
+import { planScheduleImport, visitWasRearranged } from '../lib/walkabout-schedule/import-plan.js'
+import { assemblePreview } from '../lib/walkabout-schedule/preview.js'
+import { proposeInspectionMatches } from '../lib/walkabout-schedule/match-inspections.js'
+import { buildQuarterReport, visitPerformance } from '../lib/walkabout-schedule/performance.js'
+import { financialPeriodOf, financialQuarterRange } from '../lib/walkabout-schedule/financial-year.js'
+import { parseLooseDate } from '../lib/walkabout-schedule/normalise.js'
+import {
+  buildExternalCompletion,
+  cancelVisit,
+  rearrangeVisit,
+  reviseExternalCompletion,
+} from '../lib/walkabout-schedule/decisions.js'
+import { buildStandardTemplateBuffer, readScheduleWorkbook } from '../lib/walkabout-schedule/workbook.js'
+import { buildWebsiteExportRows } from '../lib/walkabout-schedule/website-export.js'
+import { WEBSITE_COLUMNS } from '../lib/walkabout-schedule/constants.js'
+
+const blocks = [
+  { id: 'blk_abbey', name: 'Abbey Court 1-4 & 6-12', postcode: 'CR8 2EE', active: true },
+  { id: 'blk_academy', name: 'Academy Gardens 1-61', postcode: 'CR0 6QH', active: true },
+  { id: 'blk_addington', name: 'Addington Road', postcode: 'CR2 8LD', active: true },
+]
+
+function ids() {
+  let n = 0
+  return (prefix) => `${prefix}_${++n}`
+}
+
+function legacyOccurrence(overrides) {
+  return {
+    rowNumber: 2,
+    slot: 1,
+    address: 'Abbey Court 1-4 & 6-12',
+    postcode: 'CR8 2EE',
+    estateName: '',
+    officer: 'Dominique Taylor',
+    tom: 'Karen Reid',
+    etm: 'Kimberley Morris',
+    rio: 'Zoe Gaffney',
+    date: '2026-07-22',
+    startTime: '10:00',
+    meetingRaw: 'Entrance to Patridge Knoll',
+    meetingAlt: 'Entrance to Patridge Knoll',
+    walkaboutCode: '',
+    unparsedDate: false,
+    ...overrides,
+  }
+}
+
+describe('financial year', () => {
+  it('uses April to March quarters', () => {
+    assert.deepEqual(financialPeriodOf('2026-04-06'), { financialYearStart: 2026, quarter: 1, label: '2026/27 Q1' })
+    assert.deepEqual(financialPeriodOf('2026-12-11'), { financialYearStart: 2026, quarter: 3, label: '2026/27 Q3' })
+    assert.equal(financialQuarterRange(2026, 4).dateFrom, '2027-01-01')
+    assert.equal(financialQuarterRange(2026, 4).dateTo, '2027-03-31')
+  })
+
+  it('reads spreadsheet dates stored as text or non-breaking spaces', () => {
+    assert.equal(parseLooseDate('\u00a005/02/2027'), '2027-02-05')
+    assert.equal(parseLooseDate('22/07/2026'), '2026-07-22')
+  })
+})
+
+describe('legacy grouping', () => {
+  it('groups variant meeting points into one visit and keeps a different place separate', () => {
+    const grouped = groupLegacyOccurrences([
+      legacyOccurrence({ address: 'Academy Gardens 1-61', postcode: 'CR0 6QH', meetingRaw: 'Entrance to Grosvernor Road block' }),
+      legacyOccurrence({ rowNumber: 3, address: 'Academy Gardens 125-147', postcode: 'CR0 6QN', meetingRaw: 'Outside entrance to Grosvenor Road block' }),
+      legacyOccurrence({ rowNumber: 4, address: 'Abbey Court 1-4 & 6-12', meetingRaw: 'Entrance to Partridge Knoll' }),
+    ], blocks)
+    assert.equal(grouped.visits.length, 2)
+    const grosvenor = grouped.visits.find((visit) => visit.locations.length === 2)
+    assert.equal(grosvenor.locations.length, 2)
+    assert.ok(grosvenor.meetingPointVariants.length >= 2)
+    assert.equal(grouped.visits.some((visit) => visit.meetingPoint.includes('Partridge')), true)
+  })
+
+  it('keeps vacant officer patches', () => {
+    const grouped = groupLegacyOccurrences([
+      legacyOccurrence({ officer: 'Vacant', meetingRaw: 'Amy Court' }),
+    ], blocks)
+    assert.equal(grouped.visits.length, 1)
+    assert.equal(grouped.visits[0].housingOfficerName, 'Vacant')
+    assert.equal(grouped.findings.vacantRows, 1)
+  })
+
+  it('reports a repeated address once', () => {
+    const grouped = groupLegacyOccurrences([
+      legacyOccurrence(),
+      legacyOccurrence({ rowNumber: 9 }),
+    ], blocks)
+    assert.equal(grouped.visits[0].locations.length, 1)
+    assert.equal(grouped.findings.duplicates.length, 1)
+  })
+
+  it('does not link an address when the postcode disagrees', () => {
+    const match = matchBlock('Addington Road', 'CR0 5AQ', blocks)
+    assert.equal(match.blockId, null)
+    assert.equal(match.method, 'postcode_conflict')
+  })
+
+  it('uses a supplied walkabout ID instead of the meeting point', () => {
+    const grouped = groupLegacyOccurrences([
+      legacyOccurrence({ walkaboutCode: 'WB-KEEP-1', meetingRaw: 'Place A' }),
+      legacyOccurrence({ rowNumber: 3, address: 'Academy Gardens 1-61', postcode: 'CR0 6QH', walkaboutCode: 'WB-KEEP-1', meetingRaw: 'Somewhere else entirely' }),
+    ], blocks)
+    assert.equal(grouped.visits.length, 1)
+    assert.equal(grouped.visits[0].walkaboutCode, 'WB-KEEP-1')
+    assert.equal(grouped.visits[0].locations.length, 2)
+  })
+})
+
+describe('reimport and rearrangement', () => {
+  it('does not create a second copy of the same legacy file', () => {
+    const grouped = groupLegacyOccurrences([
+      legacyOccurrence(),
+      legacyOccurrence({ rowNumber: 3, address: 'Academy Gardens 1-61', postcode: 'CR0 6QH', meetingRaw: 'Entrance to Patridge Knoll' }),
+    ], blocks)
+    const first = planScheduleImport({ incomingVisits: grouped.visits, createId: ids() })
+    assert.equal(first.createVisits.length, 1)
+    assert.equal(first.createLocations.length, 2)
+    const second = planScheduleImport({
+      incomingVisits: grouped.visits,
+      existingVisits: first.createVisits,
+      existingLocations: first.createLocations,
+      createId: ids(),
+    })
+    assert.equal(second.createVisits.length, 0)
+    assert.equal(second.createLocations.length, 0)
+    assert.equal(second.resolvedVisits[0].walkaboutCode, first.createVisits[0].walkaboutCode)
+  })
+
+  it('keeps the original date and walkabout ID when a visit is rearranged', () => {
+    const visit = {
+      id: 'wsv_1',
+      walkaboutCode: 'WB-2026-0001',
+      originalScheduledDate: '2026-10-20',
+      scheduledDate: '2026-10-20',
+      status: 'scheduled',
+      eventLog: [],
+    }
+    const moved = rearrangeVisit(visit, { scheduledDate: '2027-01-20', note: 'Officer cover', by: 'admin@croydon.gov.uk', now: '2026-12-11T10:00:00.000Z' })
+    assert.equal(moved.originalScheduledDate, '2026-10-20')
+    assert.equal(moved.scheduledDate, '2027-01-20')
+    assert.equal(moved.walkaboutCode, 'WB-2026-0001')
+    assert.equal(moved.eventLog[0].action, 'rescheduled')
+    assert.equal(visitWasRearranged(moved), true)
+
+    const grouped = groupLegacyOccurrences([legacyOccurrence({ date: '2026-11-01' })], blocks)
+    const plan = planScheduleImport({
+      incomingVisits: grouped.visits.map((item) => ({ ...item, sourceKey: 'legacy-visit:same' })),
+      existingVisits: [{ ...moved, sourceKey: grouped.visits[0].sourceKey }],
+      existingLocations: [{
+        id: 'wsl_1',
+        visitId: 'wsv_1',
+        sourceKey: grouped.visits[0].locations[0].sourceKey,
+        address: 'Abbey Court 1-4 & 6-12',
+        postcode: 'CR8 2EE',
+        blockId: 'blk_abbey',
+      }],
+      createId: ids(),
+    })
+    assert.equal(plan.createVisits.length, 0)
+    assert.ok(plan.warnings.some((warning) => warning.type === 'kept_rearranged_date'))
+    assert.equal(plan.warnings.find((warning) => warning.type === 'kept_rearranged_date').originalScheduledDate, '2026-10-20')
+  })
+})
+
+describe('inspection matching and overdue rules', () => {
+  const visit = {
+    id: 'wsv_1',
+    walkaboutCode: 'WB-2026-0004',
+    originalScheduledDate: '2026-11-01',
+    scheduledDate: '2026-11-01',
+    status: 'scheduled',
+    housingOfficerName: 'Vacant',
+  }
+  const location = {
+    id: 'wsl_1',
+    visitId: 'wsv_1',
+    address: 'Abbey Court 1-4 & 6-12',
+    postcode: 'CR8 2EE',
+    blockId: 'blk_abbey',
+    active: true,
+  }
+
+  it('confirms one exact block-and-date match and leaves a near date unconfirmed', () => {
+    const exact = proposeInspectionMatches({
+      locations: [location],
+      visits: [visit],
+      inspections: [{
+        id: 'ins_exact',
+        status: 'submitted',
+        submitted_at: '2026-11-01T15:00:00.000Z',
+        template_id: 'tpl_estate_walkabout_v1',
+        block_id: 'blk_abbey',
+      }],
+    })
+    assert.equal(exact[0].reviewState, 'confirmed')
+
+    const near = proposeInspectionMatches({
+      locations: [location],
+      visits: [visit],
+      inspections: [{
+        id: 'ins_near',
+        status: 'submitted',
+        submitted_at: '2026-11-10T15:00:00.000Z',
+        template_id: 'tpl_estate_walkabout_v1',
+        block_id: 'blk_abbey',
+      }],
+    })
+    assert.equal(near[0].reviewState, 'proposed')
+    assert.equal(near.length, 1)
+  })
+
+  it('does not count an unconfirmed match, and does not call a future visit overdue', () => {
+    const matches = [{ id: 'm1', locationId: 'wsl_1', matchKind: 'inspection', reviewState: 'proposed', inspectionId: 'ins_near' }]
+    assert.equal(visitPerformance(visit, [location], matches, '2026-12-11'), 'overdue')
+    const future = { ...visit, originalScheduledDate: '2026-12-20', scheduledDate: '2026-12-20' }
+    assert.equal(visitPerformance(future, [location], [], '2026-12-11'), 'not_yet_due')
+    assert.equal(visitPerformance({ ...visit, scheduledDate: '2026-12-11' }, [location], [], '2026-12-11'), 'due_today')
+
+    const report = buildQuarterReport({
+      visits: [visit, future, {
+        ...visit,
+        id: 'wsv_moved',
+        originalScheduledDate: '2026-10-01',
+        scheduledDate: '2027-01-20',
+      }],
+      locations: [location, { ...location, id: 'wsl_future', visitId: 'wsv_1' }],
+      matches: [],
+      financialYearStart: 2026,
+      quarter: 3,
+      today: '2026-12-11',
+    })
+    assert.equal(report.overdue, 1)
+    assert.equal(report.notYetDue, 1)
+    assert.equal(report.rescheduled, 1)
+    assert.equal(report.visits.some((item) => item.performance === 'overdue' && item.scheduledDate > '2026-12-11'), false)
+  })
+
+  it('lets one submitted walkabout complete only one scheduled block', () => {
+    const proposals = proposeInspectionMatches({
+      locations: [
+        location,
+        { ...location, id: 'wsl_2', address: 'Academy Gardens 1-61', blockId: 'blk_abbey' },
+      ],
+      visits: [visit],
+      inspections: [{
+        id: 'ins_exact',
+        status: 'submitted',
+        submitted_at: '2026-11-01',
+        template_name: 'Estate Walkabout',
+        block_id: 'blk_abbey',
+      }],
+    })
+    assert.equal(proposals.filter((item) => item.reviewState === 'confirmed').length, 1)
+  })
+})
+
+describe('outside the app', () => {
+  it('requires evidence and keeps an audit trail', () => {
+    assert.throws(() => buildExternalCompletion({ locationId: 'wsl_1', completedOn: '2025-06-01', evidenceNote: '  ' }), /evidence/i)
+    const recorded = buildExternalCompletion({
+      locationId: 'wsl_1',
+      completedOn: '01/06/2025',
+      evidenceNote: 'Paper walkabout sheet held by the housing team.',
+      evidenceReference: 'cabinet/2025/abbey.pdf',
+      recordedBy: 'admin@croydon.gov.uk',
+      now: '2026-12-11T10:00:00.000Z',
+    })
+    assert.equal(recorded.reviewState, 'confirmed')
+    assert.equal(recorded.auditLog[0].action, 'recorded_external_completion')
+    const revised = reviseExternalCompletion(recorded, {
+      completedOn: '2025-06-02',
+      evidenceNote: 'Corrected date from the signed sheet.',
+      evidenceReference: 'cabinet/2025/abbey.pdf',
+      recordedBy: 'admin@croydon.gov.uk',
+      now: '2026-12-11T11:00:00.000Z',
+    })
+    assert.equal(revised.auditLog.length, 2)
+    assert.equal(revised.auditLog[1].previous.evidenceNote, recorded.evidenceNote)
+    assert.equal(visitPerformance(
+      { id: 'wsv_1', status: 'scheduled', scheduledDate: '2025-06-01', originalScheduledDate: '2025-06-01' },
+      [{ id: 'wsl_1', visitId: 'wsv_1', active: true }],
+      [{ ...recorded, locationId: 'wsl_1' }],
+      '2026-12-11'
+    ), 'completed')
+  })
+})
+
+describe('standard template and website export', () => {
+  it('groups by walkabout ID even when meeting points differ', () => {
+    const grouped = groupStandardRecords([
+      { rowNumber: 2, walkaboutId: 'WB-2027-0008', blockId: 'blk_abbey', address: 'Abbey Court 1-4 & 6-12', postcode: 'CR8 2EE', date: '2027-05-04', officer: 'Vacant', meetingPoint: 'Gate A', startTime: '10:00' },
+      { rowNumber: 3, walkaboutId: 'WB-2027-0008', blockId: 'blk_academy', address: 'Academy Gardens 1-61', postcode: 'CR0 6QH', date: '2027-05-04', officer: 'Vacant', meetingPoint: 'Gate B', startTime: '10:00' },
+      { rowNumber: 4, walkaboutId: '', blockId: 'blk_abbey', address: 'Abbey Court 1-4 & 6-12', date: '', officer: '' },
+      { rowNumber: 5, walkaboutId: '', blockId: 'blk_abbey', address: 'Abbey Court 1-4 & 6-12', date: '2027-05-04', officer: 'Vacant' },
+    ], blocks)
+    assert.equal(grouped.visits.length, 1)
+    assert.equal(grouped.visits[0].locations.length, 2)
+    assert.equal(grouped.findings.ignoredBlankRows.length, 1)
+    assert.equal(grouped.findings.missingWalkaboutId.length, 1)
+    assert.equal(grouped.visits[0].housingOfficerName, 'Vacant')
+  })
+
+  it('pre-populates block IDs and round-trips a filled template', async () => {
+    const buffer = await buildStandardTemplateBuffer({
+      blocks,
+      staff: [{ name: 'Dominique Taylor', jobTitle: 'Housing Officer', email: 'dominique@example.com' }],
+      financialYearStart: 2027,
+    })
+    const workbook = new ExcelJS.Workbook()
+    await workbook.xlsx.load(buffer)
+    const schedule = workbook.getWorksheet('Schedule')
+    const headers = schedule.getRow(1).values.slice(1)
+    assert.ok(headers.includes('Walkabout ID'))
+    assert.ok(headers.includes('Block ID'))
+    assert.equal(schedule.getRow(2).getCell(2).value, 'blk_abbey')
+    assert.equal(workbook.getWorksheet('Staff').getRow(2).getCell(1).value, 'Dominique Taylor')
+
+    schedule.getRow(2).getCell(1).value = 'WB-2027-0100'
+    schedule.getRow(2).getCell(6).value = '04/05/2027'
+    schedule.getRow(2).getCell(9).value = 'Vacant'
+    const filled = await workbook.xlsx.writeBuffer()
+    const parsed = await readScheduleWorkbook(Buffer.from(filled), blocks)
+    assert.equal(parsed.kind, 'standard_template')
+    assert.equal(parsed.visits.length, 1)
+    assert.equal(parsed.visits[0].walkaboutCode, 'WB-2027-0100')
+    assert.equal(parsed.visits[0].locations[0].blockId, 'blk_abbey')
+  })
+
+  it('exports the council website columns and the walkabout IDs', () => {
+    const rows = buildWebsiteExportRows({
+      financialYearStart: 2026,
+      visits: [
+        { id: 'v1', walkaboutCode: 'WB-2026-0001', scheduledDate: '2026-07-22', originalScheduledDate: '2026-07-22', status: 'scheduled', startTime: '10:00', meetingPoint: 'Entrance', housingOfficerName: 'Vacant', tenancyOperationalManager: 'Karen Reid', estateTeamManager: 'Kimberley Morris', rioName: 'Zoe Gaffney' },
+        { id: 'v2', walkaboutCode: 'WB-2026-0002', scheduledDate: '2026-10-20', originalScheduledDate: '2026-10-20', status: 'scheduled', startTime: '10:00', meetingPoint: 'Entrance', housingOfficerName: 'Vacant', tenancyOperationalManager: 'Karen Reid', estateTeamManager: 'Kimberley Morris', rioName: 'Zoe Gaffney' },
+      ],
+      locations: [
+        { id: 'l1', visitId: 'v1', blockId: 'blk_abbey', address: 'Abbey Court 1-4 & 6-12', postcode: 'CR8 2EE', active: true },
+        { id: 'l2', visitId: 'v2', blockId: 'blk_abbey', address: 'Abbey Court 1-4 & 6-12', postcode: 'CR8 2EE', active: true },
+      ],
+    })
+    for (const header of WEBSITE_COLUMNS) assert.ok(rows.headers.includes(header))
+    assert.equal(rows.rows[0]['Estate walkabout 1'], '22/07/2026')
+    assert.equal(rows.rows[0]['Estate walkabout 2'], '20/10/2026')
+    assert.equal(rows.rows[0]['Walkabout ID 1'], 'WB-2026-0001')
+    assert.equal(rows.rows[0]['Walkabout ID 2'], 'WB-2026-0002')
+    assert.equal(rows.rows[0]['Estate walkabout start time'], '10am')
+  })
+})
+
+describe('meeting points that must stay apart', () => {
+  it('treats spelling variants as the same point and different places as different', () => {
+    assert.equal(similarMeetingPoint('Entrance to Grosvernor Road block', 'Entrance to Grosvenor Road block'), true)
+    assert.equal(similarMeetingPoint('Entrance to Partridge Knoll', 'Aspen Court car park'), false)
+    assert.equal(similarMeetingPoint('Grasmere Road', 'Grosvenor Road'), false)
+  })
+})
+
+describe('migration isolation', () => {
+  it('creates only the four schedule tables', () => {
+    const sql = fs.readFileSync(
+      new URL('../prisma/migrations/20261211140000_walkabout_schedule/migration.sql', import.meta.url),
+      'utf8'
+    )
+    for (const table of [
+      'walkabout_schedule_imports',
+      'walkabout_schedule_visits',
+      'walkabout_schedule_locations',
+      'walkabout_schedule_matches',
+    ]) {
+      assert.match(sql, new RegExp(`CREATE TABLE IF NOT EXISTS ${table}`))
+    }
+    assert.doesNotMatch(sql, /ALTER TABLE/i)
+    assert.match(sql, /walkabout_code/)
+    assert.match(sql, /original_scheduled_date/)
+  })
+})
+
+describe('preview assembly', () => {
+  it('reports uncertain matches separately from exact ones', () => {
+    const grouped = groupLegacyOccurrences([legacyOccurrence({ date: '2026-11-01' })], blocks)
+    const preview = assemblePreview({
+      grouped,
+      inspections: [{
+        id: 'ins_near',
+        status: 'submitted',
+        submitted_at: '2026-11-08',
+        template_id: 'tpl_estate_walkabout_v1',
+        block_id: 'blk_abbey',
+      }],
+      createId: ids(),
+    })
+    assert.equal(preview.proposals.confirmed, 0)
+    assert.equal(preview.proposals.needsConfirmation, 1)
+    assert.equal(preview.counts.vacantVisits, 0)
+  })
+})
+
+describe('cancelled visits', () => {
+  it('are not overdue', () => {
+    const cancelled = cancelVisit({
+      id: 'wsv_1',
+      walkaboutCode: 'WB-2026-0001',
+      originalScheduledDate: '2026-06-01',
+      scheduledDate: '2026-06-01',
+      status: 'scheduled',
+      eventLog: [],
+    }, { note: 'Estate closed', by: 'admin', now: '2026-05-01T00:00:00.000Z' })
+    assert.equal(cancelled.originalScheduledDate, '2026-06-01')
+    const report = buildQuarterReport({
+      visits: [cancelled],
+      locations: [],
+      matches: [],
+      financialYearStart: 2026,
+      quarter: 1,
+      today: '2026-12-11',
+    })
+    assert.equal(report.cancelled, 1)
+    assert.equal(report.overdue, 0)
+    assert.equal(report.scheduled, 0)
+  })
+})
