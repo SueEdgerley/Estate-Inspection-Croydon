@@ -55,10 +55,14 @@ describe('walkabout performance counts', () => {
       matches: [],
     })
     assert.equal(result.summary.scheduled, 1)
+    assert.equal(result.summary.locationsScheduled, 2)
     assert.equal(result.summary.locationsDue, 2)
+    assert.equal(result.summary.locationsNotYetDue, 0)
     assert.equal(result.summary.blocksDue, 2)
-    assert.equal(result.summary.overdue, 1)
+    assert.equal(result.summary.unverified, 1)
+    assert.equal(result.summary.overdue, 0)
     assert.equal(result.summary.completed, 0)
+    assert.equal(result.visits[0].performance, 'unverified')
   })
 
   it('keeps a rearranged visit on its original date and does not count it twice', () => {
@@ -90,8 +94,12 @@ describe('walkabout performance counts', () => {
     })
     assert.equal(result.summary.notYetDue, 1)
     assert.equal(result.summary.overdue, 0)
+    assert.equal(result.summary.unverified, 0)
     assert.equal(result.summary.outstanding, 0)
+    assert.equal(result.summary.locationsScheduled, 1)
     assert.equal(result.summary.locationsDue, 0)
+    assert.equal(result.summary.locationsNotYetDue, 1)
+    assert.equal(result.locationExplanation.includes('1 = 0 + 1'), true)
   })
 
   it('separates confirmed in-app completions from recorded external completions', () => {
@@ -121,7 +129,25 @@ describe('walkabout performance counts', () => {
     assert.equal(result.summary.uncertainMatches, 1)
     assert.equal(result.visits[0].locations.find((location) => location.id === 'l1').outcome, 'no_record')
     assert.equal(result.visits[0].locations.find((location) => location.id === 'l2').outcome, 'needs_review')
-    assert.equal(result.summary.overdue, 1)
+    assert.equal(result.summary.unverified, 1)
+    assert.equal(result.summary.overdue, 0)
+    assert.equal(result.visits[0].performance, 'unverified')
+  })
+
+  it('counts a past walkabout as confirmed overdue only after that has been recorded', () => {
+    const missing = report({
+      visits: [visit({})],
+      locations: [location({})],
+    })
+    const confirmed = report({
+      visits: [visit({ eventLog: [{ action: 'confirmed_overdue' }] })],
+      locations: [location({})],
+    })
+    assert.equal(missing.summary.unverified, 1)
+    assert.equal(missing.summary.overdue, 0)
+    assert.equal(confirmed.summary.unverified, 0)
+    assert.equal(confirmed.summary.overdue, 1)
+    assert.equal(confirmed.summary.outstanding, 1)
   })
 
   it('counts a partial walkabout once and keeps cancelled visits out of the completion rate', () => {

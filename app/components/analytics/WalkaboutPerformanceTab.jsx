@@ -36,7 +36,13 @@ function queryFrom(filters) {
   ]) {
     if (value) params.set(key, value)
   }
-  if (filters.commentary) params.set('commentary', filters.commentary)
+  return params
+}
+
+function downloadQuery(filters, commentary, format) {
+  const params = queryFrom(filters)
+  if (commentary) params.set('commentary', commentary)
+  params.set('format', format)
   return params
 }
 
@@ -45,7 +51,8 @@ const DRILL = {
   completed: { title: 'Completed walkabouts', match: (visit) => visit.performance === 'completed' },
   partial: { title: 'Partially completed walkabouts', match: (visit) => visit.performance === 'partially_completed' },
   outstanding: { title: 'Outstanding walkabouts', match: (visit) => visit.performance === 'overdue' || visit.performance === 'due_today' },
-  overdue: { title: 'Overdue walkabouts', match: (visit) => visit.performance === 'overdue' },
+  unverified: { title: 'Unverified historical walkabouts', match: (visit) => visit.performance === 'unverified' },
+  overdue: { title: 'Confirmed overdue walkabouts', match: (visit) => visit.performance === 'overdue' },
   cancelled: { title: 'Cancelled walkabouts', match: (visit) => visit.performance === 'cancelled' },
   rescheduled: { title: 'Rescheduled walkabouts', match: (visit) => visit.rescheduled && visit.performance !== 'cancelled' },
   future: { title: 'Walkabouts not yet due', match: (visit) => visit.performance === 'not_yet_due' },
@@ -63,8 +70,8 @@ export default function WalkaboutPerformanceTab() {
     etm: '',
     rio: '',
     place: '',
-    commentary: '',
   })
+  const [commentary, setCommentary] = useState('')
   const [report, setReport] = useState(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
@@ -100,14 +107,14 @@ export default function WalkaboutPerformanceTab() {
   const options = report?.filterOptions || {}
   const figures = summary ? [
     ['scheduled', 'Scheduled', summary.scheduled],
-    ['completed', 'Completed', summary.completed],
-    ['rate', 'Completion', summary.completionPct == null ? '—' : `${summary.completionPct}%`],
+    ['completed', 'Confirmed completed', summary.completed],
+    ['rate', 'Confirmed completion', summary.completionPct == null ? '—' : `${summary.completionPct}%`],
     ['partial', 'Partially completed', summary.partiallyCompleted],
-    ['outstanding', 'Outstanding', summary.outstanding],
-    ['overdue', 'Overdue', summary.overdue],
+    ['unverified', 'Unverified historical', summary.unverified],
+    ['overdue', 'Confirmed overdue', summary.overdue],
+    ['future', 'Not yet due', summary.notYetDue],
     ['cancelled', 'Cancelled', summary.cancelled],
     ['rescheduled', 'Rescheduled', summary.rescheduled],
-    ['future', 'Not yet due', summary.notYetDue],
   ] : []
   const drilled = drill && DRILL[drill] && report ? report.visits.filter(DRILL[drill].match) : []
   const themeActions = theme && report
@@ -115,11 +122,11 @@ export default function WalkaboutPerformanceTab() {
     : []
 
   return (
-    <div>
-      <h2 style={{ margin: '0 0 0.35rem', fontSize: '1.15rem' }}>Walkabout performance</h2>
-      <p style={{ marginTop: 0, color: '#4b5563', fontSize: '0.9rem' }}>
-        Quarterly PMG figures for estate walkabouts. Each scheduled walkabout is counted once.
-        This view does not change inspection forms, submissions, or the other analytics tabs.
+    <div style={{ fontFamily: 'Calibri, Carlito, "Segoe UI", sans-serif', color: '#111827' }}>
+      <h2 style={{ margin: '0 0 0.35rem', fontSize: '1.35rem', color: '#8A1566' }}>Walkabout performance</h2>
+      <p style={{ marginTop: 0, color: '#4b5563', fontSize: '0.95rem' }}>
+        Quarterly figures for estate walkabouts. Each scheduled walkabout is counted once.
+        Reporting date {report?.reportingDateLabel || '…'}.
       </p>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: '0.75rem', marginBottom: '1rem' }}>
         <label>Financial year
@@ -168,18 +175,15 @@ export default function WalkaboutPerformanceTab() {
               </button>
             ))}
           </div>
-          <p style={{ fontSize: '0.875rem', color: '#374151' }}>
-            Locations due {summary.locationsDue}, completed {summary.locationsCompleted}.
-            Blocks due {summary.blocksDue}, completed {summary.blocksCompleted}.
-            Additional unscheduled walkabouts {summary.unscheduledCompleted}.
-            Confirmed in the app {summary.inAppCompletions}; recorded outside the app {summary.externalCompletions}.
+          <p style={{ fontSize: '0.95rem', color: '#374151', background: '#FDF2F8', border: '1px solid #F5D0E6', borderRadius: 8, padding: '0.75rem 0.9rem' }}>
+            {report.locationExplanation} Confirmed in the app {summary.inAppCompletions}. Recorded outside the app {summary.externalCompletions}.
             {summary.uncertainMatches ? ` ${summary.uncertainMatches} match${summary.uncertainMatches === 1 ? '' : 'es'} still need review and do not count as complete.` : ''}
           </p>
-          <h3 style={{ fontSize: '1rem' }}>Quarterly comparison</h3>
+          <h3 style={{ fontSize: '1.05rem', color: '#8A1566' }}>Quarterly comparison</h3>
           <div style={{ overflowX: 'auto', marginBottom: '1rem' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.875rem' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.9rem' }}>
               <thead>
-                <tr>{['Quarter', 'Scheduled', 'Completed', 'Completion', 'Overdue', 'Cancelled'].map((heading) => <th key={heading} style={{ textAlign: 'left', padding: '0.4rem', borderBottom: '1px solid #e5e7eb' }}>{heading}</th>)}</tr>
+                <tr>{['Quarter', 'Scheduled', 'Confirmed completed', 'Unverified', 'Confirmed overdue', 'Not yet due'].map((heading) => <th key={heading} style={{ textAlign: 'left', padding: '0.4rem', borderBottom: '1px solid #e5e7eb' }}>{heading}</th>)}</tr>
               </thead>
               <tbody>
                 {(report.quarterComparison || []).map((quarter) => (
@@ -187,22 +191,22 @@ export default function WalkaboutPerformanceTab() {
                     <td style={{ padding: '0.4rem' }}>{quarter.label}</td>
                     <td>{quarter.scheduled}</td>
                     <td>{quarter.completed}</td>
-                    <td>{quarter.completionPct == null ? '—' : `${quarter.completionPct}%`}</td>
+                    <td>{quarter.unverified}</td>
                     <td>{quarter.overdue}</td>
-                    <td>{quarter.cancelled}</td>
+                    <td>{quarter.notYetDue}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-          <h3 style={{ fontSize: '1rem' }}>Themes</h3>
+          <h3 style={{ fontSize: '1.05rem', color: '#8A1566' }}>Themes</h3>
           {(report.themes || []).length === 0 ? <p style={{ color: '#6b7280' }}>No walkabout actions were mapped to a theme in this period.</p> : null}
           {(report.themes || []).map((item) => {
             const max = report.themes[0]?.count || 1
             return (
               <button key={item.theme} type="button" onClick={() => setTheme(theme === item.theme ? '' : item.theme)} style={{ display: 'grid', gridTemplateColumns: '180px 1fr 40px', gap: 8, alignItems: 'center', width: '100%', border: 0, background: theme === item.theme ? '#eff6ff' : 'transparent', padding: '0.25rem 0', cursor: 'pointer' }}>
                 <span style={{ textAlign: 'left' }}>{item.theme}</span>
-                <span style={{ height: 10, background: '#e5e7eb', borderRadius: 99 }}><span style={{ display: 'block', height: 10, width: `${Math.max(4, (item.count / max) * 100)}%`, background: '#1d4e89', borderRadius: 99 }} /></span>
+                <span style={{ height: 10, background: '#e5e7eb', borderRadius: 99 }}><span style={{ display: 'block', height: 10, width: `${Math.max(4, (item.count / max) * 100)}%`, background: '#8A1566', borderRadius: 99 }} /></span>
                 <strong>{item.count}</strong>
               </button>
             )
@@ -238,12 +242,17 @@ export default function WalkaboutPerformanceTab() {
               </ul>
             </div>
           ) : null}
-          <label style={{ display: 'block', marginTop: '1rem' }}>Management commentary
-            <textarea value={filters.commentary} onChange={(event) => update('commentary', event.target.value)} rows={4} style={{ display: 'block', width: '100%', marginTop: 4 }} />
-          </label>
-          <p style={{ display: 'flex', gap: 12 }}>
-            <a href={`/api/analytics/walkabout-performance?${queryFrom(filters)}&format=pdf`}>Download PMG report (PDF)</a>
-            <a href={`/api/analytics/walkabout-performance?${queryFrom(filters)}&format=xlsx`}>Download figures (Excel)</a>
+          <section style={{ marginTop: '1.25rem', padding: '0.9rem', border: '1px solid #8A1566', borderRadius: 8 }}>
+            <h3 style={{ margin: '0 0 0.35rem', fontSize: '1.05rem', color: '#8A1566' }}>Management commentary</h3>
+            <p style={{ marginTop: 0, color: '#4b5563', fontSize: '0.9rem' }}>
+              Edit this before you download the report. The PDF uses this wording.
+            </p>
+            <textarea value={commentary} onChange={(event) => setCommentary(event.target.value)} rows={5} style={{ display: 'block', width: '100%', font: 'inherit' }} />
+          </section>
+          <p style={{ display: 'flex', gap: 16 }}>
+            <a href={`/api/analytics/walkabout-performance?${downloadQuery(filters, commentary, 'pdf')}`}>Download PMG report (PDF)</a>
+            <a href={`/api/analytics/walkabout-performance?${downloadQuery(filters, commentary, 'csv')}`}>Download figures (CSV)</a>
+            <a href={`/api/analytics/walkabout-performance?${downloadQuery(filters, commentary, 'xlsx')}`}>Download figures (Excel)</a>
           </p>
         </>
       ) : null}

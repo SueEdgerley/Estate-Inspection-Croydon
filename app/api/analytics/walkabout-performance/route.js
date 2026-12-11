@@ -5,7 +5,7 @@ import { getAppRoleContextForClerkUser, mayViewManagerAnalytics } from '@/lib/ap
 import { forbidRepairsContactRequest } from '@/lib/repairs-contact-access'
 import { walkaboutPerformanceReport } from '@/lib/walkabout-schedule/pmg-data'
 import { renderPmgPdf } from '@/lib/walkabout-schedule/pmg-pdf'
-import { renderPmgWorkbook } from '@/lib/walkabout-schedule/pmg-workbook'
+import { renderPmgCsv, renderPmgWorkbook } from '@/lib/walkabout-schedule/pmg-workbook'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -70,6 +70,14 @@ export async function GET(request) {
         headers: {
           'Content-Type': 'application/pdf',
           'Content-Disposition': 'attachment; filename="walkabout-pmg-report.pdf"',
+        },
+      })
+    }
+    if (format === 'csv') {
+      return new NextResponse(renderPmgCsv(report), {
+        headers: {
+          'Content-Type': 'text/csv; charset=utf-8',
+          'Content-Disposition': 'attachment; filename="walkabout-pmg-figures.csv"',
         },
       })
     }
