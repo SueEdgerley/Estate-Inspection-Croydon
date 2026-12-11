@@ -30,6 +30,8 @@ export default function WalkaboutSchedulePage() {
   const [file, setFile] = useState(null)
   const [busy, setBusy] = useState(false)
   const [external, setExternal] = useState({ locationId: '', completedOn: '', evidenceNote: '', evidenceReference: '' })
+  const [linkQuery, setLinkQuery] = useState('')
+  const [linkChoice, setLinkChoice] = useState({})
 
   const loadReport = useCallback(async (year, quarterNumber) => {
     setError('')
@@ -105,6 +107,25 @@ export default function WalkaboutSchedulePage() {
       setError(body.error || 'The match was not updated.')
       return
     }
+    await loadReport(fy, quarter)
+  }
+
+  async function linkBlock(locationId, sameAddress) {
+    const blockId = linkChoice[locationId]
+    if (!blockId) return
+    setError('')
+    const response = await fetch(`/api/walkabout-schedule/locations/${locationId}/block`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ blockId, sameAddress }),
+    })
+    const body = await response.json().catch(() => ({}))
+    if (!response.ok) {
+      setError(body.error || 'The block was not linked.')
+      return
+    }
+    setMessage('Block link saved. A later import of the same workbook will keep this manual link.')
     await loadReport(fy, quarter)
   }
 
@@ -189,6 +210,52 @@ export default function WalkaboutSchedulePage() {
       </section>
 
       <section style={card}>
+        <h2 style={{ marginTop: 0, fontSize: '1.1rem' }}>Locations that need a block</h2>
+        <p>These scheduled addresses were not linked automatically. Choose the catalogue block. The link is stored on the schedule only, and a later import keeps it.</p>
+        {(report?.unmatchedLocations || []).length === 0 ? <p>No unmatched addresses in the saved schedule.</p> : (
+          <>
+            <label style={{ display: 'block', marginBottom: 8 }}>
+              Find a block
+              <input value={linkQuery} onChange={(event) => setLinkQuery(event.target.value)} style={{ display: 'block', width: '100%', marginTop: 4 }} />
+            </label>
+            <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+              <thead>
+                <tr>
+                  {['Walkabout', 'Address', 'Why it is unmatched', 'Block', ''].map((heading) => (
+                    <th key={heading} style={{ textAlign: 'left', borderBottom: '1px solid #e5e7eb', padding: 6 }}>{heading}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {report.unmatchedLocations.map((location) => (
+                  <tr key={location.id}>
+                    <td style={{ padding: 6 }}>{location.walkaboutCode}<br />{location.scheduledDate}</td>
+                    <td style={{ padding: 6 }}>{location.address}<br />{location.postcode}</td>
+                    <td style={{ padding: 6 }}>{location.method}</td>
+                    <td style={{ padding: 6 }}>
+                      <select
+                        value={linkChoice[location.id] || ''}
+                        onChange={(event) => setLinkChoice((current) => ({ ...current, [location.id]: event.target.value }))}
+                      >
+                        <option value="">Choose a block</option>
+                        {blockOptions(report.blocks, linkQuery).map((block) => (
+                          <option key={block.id} value={block.id}>{block.name} ({block.postcode})</option>
+                        ))}
+                      </select>
+                    </td>
+                    <td style={{ padding: 6, whiteSpace: 'nowrap' }}>
+                      <button type="button" onClick={() => linkBlock(location.id, false)}>Link this date</button>
+                      <button type="button" onClick={() => linkBlock(location.id, true)} style={{ marginLeft: 6 }}>Link every unmatched date</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </>
+        )}
+      </section>
+
+      <section style={card}>
         <h2 style={{ marginTop: 0, fontSize: '1.1rem' }}>Matches that need confirmation</h2>
         <p>An uncertain match does not count as completed until you confirm it. A future visit is not overdue.</p>
         {(report?.review || []).length === 0 ? <p>No uncertain matches in the saved schedule.</p> : (
@@ -255,6 +322,13 @@ export default function WalkaboutSchedulePage() {
       </section>
     </main>
   )
+}
+
+function blockOptions(blocks, query) {
+  const needle = query.trim().toLowerCase()
+  const list = blocks || []
+  if (!needle) return list.slice(0, 30)
+  return list.filter((block) => `${block.name} ${block.postcode}`.toLowerCase().includes(needle)).slice(0, 30)
 }
 
 function Figures({ figures }) {

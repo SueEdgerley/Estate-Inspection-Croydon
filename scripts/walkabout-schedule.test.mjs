@@ -5,6 +5,8 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import ExcelJS from 'exceljs'
 import { matchBlock } from '../lib/walkabout-schedule/block-match.js'
 import { similarMeetingPoint } from '../lib/walkabout-schedule/meeting-points.js'
@@ -18,6 +20,7 @@ import { parseLooseDate } from '../lib/walkabout-schedule/normalise.js'
 import {
   buildExternalCompletion,
   cancelVisit,
+  linkLocationBlock,
   rearrangeVisit,
   reviseExternalCompletion,
 } from '../lib/walkabout-schedule/decisions.js'
@@ -364,8 +367,11 @@ describe('standard template and website export', () => {
 describe('meeting points that must stay apart', () => {
   it('treats spelling variants as the same point and different places as different', () => {
     assert.equal(similarMeetingPoint('Entrance to Grosvernor Road block', 'Entrance to Grosvenor Road block'), true)
+    assert.equal(similarMeetingPoint('Entrance to Grosvenor Road block', 'Outside entrance to Grosvernor Road block'), true)
     assert.equal(similarMeetingPoint('Entrance to Partridge Knoll', 'Aspen Court car park'), false)
     assert.equal(similarMeetingPoint('Grasmere Road', 'Grosvenor Road'), false)
+    assert.equal(similarMeetingPoint('Beulah Crescent', 'Beulah Crescent 1-6'), false)
+    assert.equal(similarMeetingPoint('Aspen Court Road Car Park', 'Oaklea & Aspen Court Road Car Park'), false)
   })
 })
 
@@ -406,6 +412,111 @@ describe('preview assembly', () => {
     assert.equal(preview.proposals.confirmed, 0)
     assert.equal(preview.proposals.needsConfirmation, 1)
     assert.equal(preview.counts.vacantVisits, 0)
+  })
+})
+
+describe('separate meeting points', () => {
+  it('does not join a numbered meeting point to the shorter place name', () => {
+    const grouped = groupLegacyOccurrences([
+      legacyOccurrence({ address: 'Beulah Crescent 16-24', postcode: 'CR7 8HT', meetingRaw: 'Beulah Crescent' }),
+      legacyOccurrence({ rowNumber: 3, address: 'Parchmore Road 1-9', postcode: 'CR7 8LU', meetingRaw: 'Beulah Crescent 1-6' }),
+      legacyOccurrence({ rowNumber: 4, address: 'Aspen Court', postcode: 'CR0 6AB', meetingRaw: 'Aspen Court Road Car Park' }),
+      legacyOccurrence({ rowNumber: 5, address: 'Kingsdown Avenue 106-112', postcode: 'CR0 6AD', meetingRaw: 'Oaklea & Aspen Court Road Car Park' }),
+    ], blocks)
+    assert.equal(grouped.visits.length, 4)
+  })
+})
+
+describe('manual block link', () => {
+  it('keeps an administrator link when the same legacy file is imported again', () => {
+    const grouped = groupLegacyOccurrences([
+      legacyOccurrence({ address: 'Pawsons Road', postcode: 'CR0 2QE', meetingRaw: 'Pawsons Road Car Park' }),
+    ], blocks)
+    assert.equal(grouped.visits[0].locations[0].blockId, null)
+    const first = planScheduleImport({ incomingVisits: grouped.visits, createId: ids() })
+    const linked = linkLocationBlock(first.createLocations[0], {
+      id: 'blk_abbey',
+      name: 'Abbey Court 1-4 & 6-12',
+    }, { by: 'admin@croydon.gov.uk', now: '2026-12-11T10:00:00.000Z' })
+    assert.equal(linked.changes.blockMatchMethod, 'manual')
+    assert.equal(linked.changes.blockId, 'blk_abbey')
+    assert.equal(linked.event.action, 'block_linked')
+    const second = planScheduleImport({
+      incomingVisits: grouped.visits,
+      existingVisits: first.createVisits,
+      existingLocations: [{ ...first.createLocations[0], ...linked.changes }],
+      createId: ids(),
+    })
+    assert.equal(second.createLocations.length, 0)
+    const update = second.updateLocations.find((item) => item.id === first.createLocations[0].id)
+    assert.equal(update?.changes.blockId, undefined)
+    assert.equal(update?.changes.blockMatchMethod, undefined)
+  })
+})
+
+describe('template reimport', () => {
+  it('downloads, completes, and imports the same template twice without new visits', async () => {
+    const buffer = await buildStandardTemplateBuffer({ blocks, staff: [], financialYearStart: 2027 })
+    const workbook = new ExcelJS.Workbook()
+    await workbook.xlsx.load(buffer)
+    const schedule = workbook.getWorksheet('Schedule')
+    assert.equal(schedule.getRow(2).getCell(2).value, 'blk_abbey')
+    assert.equal(schedule.getRow(3).getCell(2).value, 'blk_academy')
+    for (const rowNumber of [2, 3]) {
+      schedule.getRow(rowNumber).getCell(1).value = 'WB-2027-0008'
+      schedule.getRow(rowNumber).getCell(6).value = '04/05/2027'
+      schedule.getRow(rowNumber).getCell(8).value = rowNumber === 2 ? 'Gate A' : 'Gate B'
+      schedule.getRow(rowNumber).getCell(9).value = 'Vacant'
+    }
+    const parsed = await readScheduleWorkbook(Buffer.from(await workbook.xlsx.writeBuffer()), blocks)
+    assert.equal(parsed.kind, 'standard_template')
+    assert.equal(parsed.visits.length, 1)
+    assert.equal(parsed.visits[0].locations.length, 2)
+    assert.deepEqual(parsed.visits[0].locations.map((location) => location.blockId).sort(), ['blk_abbey', 'blk_academy'])
+    const first = planScheduleImport({ incomingVisits: parsed.visits, createId: ids() })
+    const second = planScheduleImport({
+      incomingVisits: parsed.visits,
+      existingVisits: first.createVisits,
+      existingLocations: first.createLocations,
+      createId: ids(),
+    })
+    assert.equal(first.createVisits.length, 1)
+    assert.equal(second.createVisits.length, 0)
+    assert.equal(second.createLocations.length, 0)
+  })
+})
+
+describe('module boundaries', () => {
+  it('restricts every schedule route to an administrator and does not write inspection tables', () => {
+    const root = fileURLToPath(new URL('..', import.meta.url))
+    const routes = []
+    const walk = (dir) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name)
+        if (entry.isDirectory()) walk(full)
+        else if (entry.name === 'route.js') routes.push(full)
+      }
+    }
+    walk(path.join(root, 'app/api/walkabout-schedule'))
+    assert.ok(routes.length >= 8)
+    for (const file of routes) {
+      const source = fs.readFileSync(file, 'utf8')
+      assert.match(source, /requireScheduleAdmin\(/)
+    }
+    const store = fs.readFileSync(path.join(root, 'lib/walkabout-schedule/store.js'), 'utf8')
+    for (const statement of [
+      'INSERT INTO inspections',
+      'UPDATE inspections',
+      'DELETE FROM inspections',
+      'INSERT INTO actions',
+      'UPDATE actions',
+      'DELETE FROM actions',
+      'INSERT INTO outbound_emails',
+      'UPDATE outbound_emails',
+    ]) {
+      assert.equal(store.toLowerCase().includes(statement.toLowerCase()), false, statement)
+    }
+    assert.match(store, /FROM inspections i/)
   })
 })
 
