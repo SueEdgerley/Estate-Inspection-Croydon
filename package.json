@@ -32,7 +32,8 @@
     "test:own-record": "node --import ./scripts/esm-alias-register.mjs --test scripts/own-record-scope.test.mjs",
     "test:inspection-report-zip": "node --import ./scripts/esm-alias-register.mjs --test scripts/inspection-report-zip.test.mjs scripts/inspection-bulk-pdf-client.test.mjs",
     "test:photo-upload-attrs": "node --test scripts/photo-upload-input-attrs.test.mjs",
-    "test:walkabout-schedule": "node --test scripts/walkabout-schedule.test.mjs"
+    "test:walkabout-schedule": "node --test scripts/walkabout-schedule.test.mjs",
+    "test:walkabout-pmg": "node --test scripts/walkabout-pmg-report.test.mjs"
   },
   "dependencies": {
     "@clerk/nextjs": "^6.0.0",
