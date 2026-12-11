@@ -94,6 +94,29 @@ export default function WalkaboutSchedulePage() {
     await loadReport(fy, quarter)
   }
 
+  async function reverseLatestImport() {
+    const importId = report?.latestImport?.id
+    if (!importId || !report.latestImport.summary?.reversible) return
+    const confirmed = window.confirm(
+      'Reverse this import only? Visits it added are removed unless someone has rearranged, cancelled, confirmed, or manually linked them. Other schedules and inspection records stay.'
+    )
+    if (!confirmed) return
+    setBusy(true)
+    setError('')
+    const response = await fetch(`/api/walkabout-schedule/imports/${importId}/reverse`, {
+      method: 'POST',
+      credentials: 'include',
+    })
+    const body = await response.json().catch(() => ({}))
+    setBusy(false)
+    if (!response.ok) {
+      setError(body.error || 'The import was not reversed.')
+      return
+    }
+    setMessage(`Import reversed. ${body.deletedVisits || 0} visits and ${body.deletedLocations || 0} locations removed. ${body.keptCount || 0} protected records were left in place.`)
+    await loadReport(fy, quarter)
+  }
+
   async function review(id, action) {
     setError('')
     const response = await fetch(`/api/walkabout-schedule/matches/${id}`, {
@@ -188,6 +211,15 @@ export default function WalkaboutSchedulePage() {
           <button type="button" onClick={commitImport} disabled={!file || busy || !preview}>Save import</button>
         </div>
         {preview ? <Preview preview={preview} /> : null}
+        {report?.latestImport?.summary?.reversible ? (
+          <p style={{ marginBottom: 0 }}>
+            <button type="button" onClick={reverseLatestImport} disabled={busy}>
+              Reverse the latest import
+            </button>
+            {' '}
+            This removes only that import. Rearranged dates, cancellations, confirmed completions, manual block links, other schedules, and inspection records are kept.
+          </p>
+        ) : null}
       </section>
 
       <section style={card}>

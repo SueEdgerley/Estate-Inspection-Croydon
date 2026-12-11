@@ -13,7 +13,8 @@ import { similarMeetingPoint } from '../lib/walkabout-schedule/meeting-points.js
 import { groupLegacyOccurrences, groupStandardRecords } from '../lib/walkabout-schedule/group-schedule.js'
 import { planScheduleImport, visitWasRearranged } from '../lib/walkabout-schedule/import-plan.js'
 import { assemblePreview } from '../lib/walkabout-schedule/preview.js'
-import { proposeInspectionMatches } from '../lib/walkabout-schedule/match-inspections.js'
+import { mergeMatchProposals, proposeInspectionMatches } from '../lib/walkabout-schedule/match-inspections.js'
+import { importJournal, planImportReversal } from '../lib/walkabout-schedule/reverse-import.js'
 import { buildQuarterReport, visitPerformance } from '../lib/walkabout-schedule/performance.js'
 import { financialPeriodOf, financialQuarterRange } from '../lib/walkabout-schedule/financial-year.js'
 import { parseLooseDate } from '../lib/walkabout-schedule/normalise.js'
@@ -483,6 +484,153 @@ describe('template reimport', () => {
     assert.equal(first.createVisits.length, 1)
     assert.equal(second.createVisits.length, 0)
     assert.equal(second.createLocations.length, 0)
+  })
+})
+
+describe('reimport and reversal', () => {
+  function sampleVisits() {
+    return groupLegacyOccurrences([
+      legacyOccurrence({ address: 'Abbey Court 1-4 & 6-12', postcode: 'CR8 2EE', meetingRaw: 'Entrance to Patridge Knoll' }),
+      legacyOccurrence({
+        address: 'Academy Gardens 1-61',
+        postcode: 'CR0 6QH',
+        date: '2026-07-23',
+        officer: 'Eric Nyazenga',
+        meetingRaw: 'Fisher Close',
+      }),
+      legacyOccurrence({
+        address: 'Pawsons Road',
+        postcode: 'CR0 2QE',
+        date: '2026-08-04',
+        officer: 'Vacant',
+        meetingRaw: 'Pawsons Road Car Park',
+      }),
+    ], blocks).visits
+  }
+
+  it('keeps rearranged dates, cancellations, confirmed completions, and manual links on reimport', () => {
+    const incoming = sampleVisits()
+    const first = planScheduleImport({ incomingVisits: incoming, createId: ids() })
+    const abbey = first.createVisits.find((visit) => visit.meetingPoint.includes('Patridge'))
+    const academy = first.createVisits.find((visit) => visit.meetingPoint === 'Fisher Close')
+    const rearranged = rearrangeVisit(abbey, {
+      scheduledDate: '2026-08-01',
+      note: 'Moved',
+      by: 'admin@croydon.gov.uk',
+      now: '2026-12-11T10:00:00.000Z',
+    })
+    const cancelled = cancelVisit(academy, {
+      note: 'No access',
+      by: 'admin@croydon.gov.uk',
+      now: '2026-12-11T10:00:00.000Z',
+    })
+    const abbeyLocation = first.createLocations.find((location) => location.address.startsWith('Abbey Court'))
+    const linked = linkLocationBlock(abbeyLocation, blocks[0], {
+      by: 'admin@croydon.gov.uk',
+      now: '2026-12-11T10:00:00.000Z',
+    })
+    const visits = first.createVisits.map((visit) => {
+      if (visit.id === rearranged.id) return rearranged
+      if (visit.id === cancelled.id) return cancelled
+      return visit
+    })
+    const locations = first.createLocations.map((location) => (
+      location.id === abbeyLocation.id ? { ...location, ...linked.changes } : location
+    ))
+    const academyLocation = locations.find((location) => location.address.startsWith('Academy Gardens'))
+    const completion = buildExternalCompletion({
+      locationId: academyLocation.id,
+      completedOn: '2026-07-23',
+      evidenceNote: 'Paper sheet held by the housing officer.',
+      recordedBy: 'admin@croydon.gov.uk',
+      now: '2026-12-11T10:00:00.000Z',
+    })
+    const second = planScheduleImport({
+      incomingVisits: incoming,
+      existingVisits: visits,
+      existingLocations: locations,
+      createId: ids(),
+    })
+    assert.equal(second.createVisits.length, 0)
+    assert.equal(second.createLocations.length, 0)
+    assert.equal(second.warnings.some((warning) => warning.type === 'kept_rearranged_date'), true)
+    assert.equal(second.warnings.some((warning) => warning.type === 'kept_cancelled_visit'), true)
+    assert.equal(second.updateVisits.some((update) => update.changes.scheduledDate), false)
+    assert.equal(second.updateVisits.some((update) => update.changes.status), false)
+    assert.equal(second.updateLocations.some((update) => update.changes.blockId), false)
+    assert.equal(completion.reviewState, 'confirmed')
+    const merge = mergeMatchProposals(
+      [{ ...completion, id: 'wsm_1' }],
+      proposeInspectionMatches({ locations, visits, inspections: [], existingMatches: [] })
+    )
+    assert.equal(merge.update.some((update) => update.id === 'wsm_1'), false)
+    assert.equal(merge.retireProposed.includes('wsm_1'), false)
+  })
+
+  it('reverses one import without deleting another schedule or protected records', () => {
+    const incoming = sampleVisits()
+    const createId = ids()
+    const first = planScheduleImport({ incomingVisits: incoming, createId })
+    const journal = importJournal(first)
+    const other = planScheduleImport({
+      incomingVisits: groupStandardRecords([
+        {
+          rowNumber: 2,
+          walkaboutId: 'WB-2027-0099',
+          blockId: 'blk_addington',
+          address: 'Addington Road',
+          postcode: 'CR2 8LD',
+          date: '2027-05-04',
+          startTime: '10:00',
+          meetingPoint: 'Front gate',
+          officer: 'Vacant',
+        },
+      ], blocks).visits,
+      existingVisits: first.createVisits,
+      existingLocations: first.createLocations,
+      createId,
+    })
+    const abbey = first.createVisits.find((visit) => visit.meetingPoint.includes('Patridge'))
+    const academy = first.createVisits.find((visit) => visit.meetingPoint === 'Fisher Close')
+    const pawsons = first.createVisits.find((visit) => visit.meetingPoint.includes('Pawsons'))
+    const rearranged = rearrangeVisit(abbey, {
+      scheduledDate: '2026-08-01',
+      by: 'admin@croydon.gov.uk',
+      now: '2026-12-11T10:00:00.000Z',
+    })
+    const visits = first.createVisits.map((visit) => (visit.id === rearranged.id ? rearranged : visit)).concat(other.createVisits)
+    const academyLocation = first.createLocations.find((location) => location.address.startsWith('Academy Gardens'))
+    const linked = linkLocationBlock(academyLocation, blocks[1], {
+      by: 'admin@croydon.gov.uk',
+      now: '2026-12-11T10:00:00.000Z',
+    })
+    const locations = first.createLocations.map((location) => (
+      location.id === academyLocation.id ? { ...location, ...linked.changes } : location
+    )).concat(other.createLocations)
+    const abbeyLocation = locations.find((location) => location.address.startsWith('Abbey Court'))
+    const completion = buildExternalCompletion({
+      locationId: abbeyLocation.id,
+      completedOn: '2026-07-22',
+      evidenceNote: 'Completed on the paper round.',
+      recordedBy: 'admin@croydon.gov.uk',
+      now: '2026-12-11T10:00:00.000Z',
+    })
+    const reversal = planImportReversal({
+      journal,
+      visits,
+      locations,
+      matches: [{ ...completion, id: 'wsm_ext' }],
+    })
+    assert.equal(reversal.deleteVisitIds.includes(other.createVisits[0].id), false)
+    assert.equal(reversal.deleteLocationIds.includes(other.createLocations[0].id), false)
+    assert.equal(reversal.deleteVisitIds.includes(rearranged.id), false)
+    assert.equal(reversal.deleteVisitIds.includes(academy.id), false)
+    assert.equal(reversal.deleteVisitIds.includes(pawsons.id), true)
+    assert.equal(reversal.deleteLocationIds.includes(abbeyLocation.id), false)
+    assert.equal(reversal.deleteLocationIds.includes(academyLocation.id), false)
+    assert.equal(reversal.kept.some((item) => item.type === 'kept_rearranged_date'), true)
+    assert.equal(reversal.kept.some((item) => item.type === 'kept_confirmed_completion'), true)
+    assert.equal(reversal.kept.some((item) => item.type === 'kept_manual_link'), true)
   })
 })
 
