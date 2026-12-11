@@ -31,7 +31,8 @@
     "test:analytics": "node --test scripts/analytics-filters.test.mjs scripts/analytics-load-guard.test.mjs scripts/analytics-client-filters.test.mjs scripts/analytics-management.test.mjs scripts/analytics-teams.test.mjs scripts/grounds-maintenance-sites.test.mjs scripts/local-test-database.test.mjs",
     "test:own-record": "node --import ./scripts/esm-alias-register.mjs --test scripts/own-record-scope.test.mjs",
     "test:inspection-report-zip": "node --import ./scripts/esm-alias-register.mjs --test scripts/inspection-report-zip.test.mjs scripts/inspection-bulk-pdf-client.test.mjs",
-    "test:photo-upload-attrs": "node --test scripts/photo-upload-input-attrs.test.mjs"
+    "test:photo-upload-attrs": "node --test scripts/photo-upload-input-attrs.test.mjs",
+    "test:walkabout-schedule": "node --test scripts/walkabout-schedule.test.mjs"
   },
   "dependencies": {
     "@clerk/nextjs": "^6.0.0",
@@ -45,6 +46,7 @@
     "next": "^14.0.0",
     "pdf-lib": "^1.17.1",
     "pdfkit": "^0.15.0",
+    "exceljs": "^4.4.0",
     "pg": "^8.11.0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
