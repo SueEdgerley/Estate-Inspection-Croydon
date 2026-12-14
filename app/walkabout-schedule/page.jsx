@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
+import { blockOptions } from '@/lib/walkabout-schedule/block-options'
 
 const card = {
   background: '#fff',
@@ -215,6 +216,7 @@ export default function WalkaboutSchedulePage() {
   }
 
   const figures = report?.report
+  const blockChoices = blockOptions(report?.blocks, linkQuery)
   return (
     <main style={{ padding: '1.5rem', maxWidth: 1100, margin: '0 auto' }}>
       <p style={{ marginTop: 0 }}><Link href="/admin">Admin</Link></p>
@@ -281,9 +283,19 @@ export default function WalkaboutSchedulePage() {
         {(report?.unmatchedLocations || []).length === 0 ? <p>No unmatched addresses in the saved schedule.</p> : (
           <>
             <label style={{ display: 'block', marginBottom: 8 }}>
-              Find a block
-              <input value={linkQuery} onChange={(event) => setLinkQuery(event.target.value)} style={{ display: 'block', width: '100%', marginTop: 4 }} />
+              Find a block by name or postcode
+              <input
+                value={linkQuery}
+                onChange={(event) => setLinkQuery(event.target.value)}
+                placeholder="For example, Brigstock Road or CR7 7JB"
+                style={{ display: 'block', width: '100%', marginTop: 4 }}
+              />
             </label>
+            <p style={{ marginTop: 0 }}>
+              {linkQuery.trim()
+                ? `${blockChoices.length} matching active blocks. The search covers the whole active catalogue.`
+                : 'Type a name or postcode. The list searches the whole active catalogue, not the first page of names.'}
+            </p>
             <table style={{ width: '100%', borderCollapse: 'collapse' }}>
               <thead>
                 <tr>
@@ -303,8 +315,8 @@ export default function WalkaboutSchedulePage() {
                         value={linkChoice[location.id] || ''}
                         onChange={(event) => setLinkChoice((current) => ({ ...current, [location.id]: event.target.value }))}
                       >
-                        <option value="">Choose a block</option>
-                        {blockOptions(report.blocks, linkQuery).map((block) => (
+                        <option value="">{linkQuery.trim() ? 'Choose a block' : 'Type a name or postcode'}</option>
+                        {blockChoices.map((block) => (
                           <option key={block.id} value={block.id}>{block.name} ({block.postcode})</option>
                         ))}
                       </select>
@@ -525,13 +537,6 @@ function splitBlockChoices(blocks, query, selectedIds) {
     && !selected.has(block.id)
     && `${block.name} ${block.postcode}`.toLowerCase().includes(needle)
   ))
-}
-
-function blockOptions(blocks, query) {
-  const needle = query.trim().toLowerCase()
-  const list = blocks || []
-  if (!needle) return list.slice(0, 30)
-  return list.filter((block) => `${block.name} ${block.postcode}`.toLowerCase().includes(needle)).slice(0, 30)
 }
 
 function Figures({ figures }) {
