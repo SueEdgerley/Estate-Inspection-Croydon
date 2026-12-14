@@ -4,7 +4,8 @@ const nextConfig = {
   swcMinify: true,
   experimental: {
     // Keep sharp on the server filesystem for PDF image resizing.
-    serverComponentsExternalPackages: ['sharp'],
+    // pdfkit reads its .afm files from its own folder. Keep it external so that path still resolves on Vercel.
+    serverComponentsExternalPackages: ['sharp', 'pdfkit'],
     // Load instrumentation.js before routes open a database connection.
     instrumentationHook: true,
     // The lot catalogue is read from disk. Include it in the server functions that load it.
@@ -16,6 +17,7 @@ const nextConfig = {
         './lib/walkabout-schedule/fonts/Carlito-Regular.ttf',
         './lib/walkabout-schedule/fonts/Carlito-Bold.ttf',
         './public/croydon-housing-logo.png',
+        './node_modules/pdfkit/js/data/**/*',
       ],
     },
   },

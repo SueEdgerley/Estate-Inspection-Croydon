@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 import { buildPmgReport, performanceHeadline, walkaboutIssueTheme } from '../lib/walkabout-schedule/pmg-report.js'
 import { pmgPdfTablesFitPage, renderPmgPdf } from '../lib/walkabout-schedule/pmg-pdf.js'
 import { mapIssueTheme } from '../lib/analytics-issue-themes.js'
@@ -314,6 +315,12 @@ describe('pdf report figures', () => {
     assert.match(result.completionExplanation, /not yet due stay in the scheduled total and are left out of this rate/)
     assert.match(result.filterLine, /Housing officer: Nafessah/)
     assert.equal(result.recordsToVerify.length, result.summary.unverified)
+  })
+
+  it('keeps PDFKit and its font metrics with the walkabout PDF route', () => {
+    const config = fs.readFileSync(new URL('../next.config.js', import.meta.url), 'utf8')
+    assert.match(config, /serverComponentsExternalPackages: \['sharp', 'pdfkit'\]/)
+    assert.match(config, /node_modules\/pdfkit\/js\/data/)
   })
 
   it('fits the breakdown tables on an A4 page and keeps the detail off the cover', async () => {
