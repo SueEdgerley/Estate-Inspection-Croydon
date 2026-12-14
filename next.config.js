@@ -12,6 +12,11 @@ const nextConfig = {
       '/api/grounds-maintenance-sites': ['./data/grounds-maintenance-sites.json'],
       '/api/analytics/grounds-lots': ['./data/grounds-maintenance-sites.json'],
       '/api/analytics/grounds-sites/links': ['./data/grounds-maintenance-sites.json'],
+      '/api/analytics/walkabout-performance': [
+        './lib/walkabout-schedule/fonts/Carlito-Regular.ttf',
+        './lib/walkabout-schedule/fonts/Carlito-Bold.ttf',
+        './public/croydon-housing-logo.png',
+      ],
     },
   },
   typescript: { ignoreBuildErrors: true },
