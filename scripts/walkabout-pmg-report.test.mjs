@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildPmgReport, walkaboutIssueTheme } from '../lib/walkabout-schedule/pmg-report.js'
+import { buildPmgReport, performanceHeadline, walkaboutIssueTheme } from '../lib/walkabout-schedule/pmg-report.js'
+import { pmgPdfTablesFitPage, renderPmgPdf } from '../lib/walkabout-schedule/pmg-pdf.js'
 import { mapIssueTheme } from '../lib/analytics-issue-themes.js'
 import { buildManagementReport } from '../lib/analytics-management-report.js'
 
@@ -237,6 +238,60 @@ describe('actions and themes', () => {
     assert.equal(management.inspectionsCompleted, 12)
     assert.equal(management.blocksInspected, 9)
     assert.equal(management.source, 'analytics.management')
+  })
+})
+
+describe('pdf report figures', () => {
+  it('uses the same visit and location totals as the dashboard summary', () => {
+    const result = report({
+      housingOfficer: 'Nafessah',
+      visits: [
+        visit({}),
+        visit({ id: 'v2', walkaboutCode: 'WB-2', housingOfficerName: 'Other', originalScheduledDate: '2026-10-08', scheduledDate: '2026-10-08' }),
+        visit({ id: 'v3', walkaboutCode: 'WB-3', originalScheduledDate: '2026-12-20', scheduledDate: '2026-12-20' }),
+        visit({ id: 'v4', walkaboutCode: 'WB-4', status: 'cancelled', originalScheduledDate: '2026-10-12', scheduledDate: '2026-10-12' }),
+      ],
+      locations: [
+        location({}),
+        location({ id: 'l2', visitId: 'v1', address: 'Abbey Court 2', blockId: 'b2' }),
+        location({ id: 'l3', visitId: 'v2', address: 'Other House', blockId: 'b3' }),
+        location({ id: 'l4', visitId: 'v3', address: 'Future House', blockId: 'b4' }),
+      ],
+      matches: [
+        { id: 'm1', locationId: 'l1', reviewState: 'confirmed', matchKind: 'inspection', inspectionId: 'insp-1' },
+      ],
+    })
+    const headline = performanceHeadline(result.summary)
+    assert.deepEqual(result.headline, headline)
+    assert.equal(headline.visitsScheduled, result.summary.scheduled)
+    assert.equal(headline.completed, result.summary.completed)
+    assert.equal(headline.partiallyCompleted, result.summary.partiallyCompleted)
+    assert.equal(headline.outstanding, result.summary.outstanding)
+    assert.equal(headline.overdue, result.summary.overdue)
+    assert.equal(headline.cancelled, result.summary.cancelled)
+    assert.equal(headline.rescheduled, result.summary.rescheduled)
+    assert.equal(headline.visitsDue, headline.completed + headline.partiallyCompleted + headline.outstanding + headline.unverified)
+    assert.equal(headline.visitsScheduled, headline.visitsDue + headline.notYetDue)
+    assert.equal(headline.locationsScheduled, result.summary.locationsScheduled)
+    assert.equal(headline.locationsScheduled, headline.locationsDue + headline.locationsNotYetDue)
+    assert.equal(result.summary.scheduled, 2)
+    assert.match(result.completionExplanation, new RegExp(`${result.summary.completionPct}% is ${result.summary.completed} confirmed completed visits divided by ${result.summary.scheduled} scheduled visits`))
+    assert.match(result.filterLine, /Housing officer: Nafessah/)
+    assert.equal(result.recordsToVerify.length, result.summary.unverified)
+  })
+
+  it('fits the breakdown tables on an A4 page and keeps the detail off the cover', async () => {
+    assert.equal(pmgPdfTablesFitPage(), true)
+    const result = report({
+      visits: [visit({}), visit({ id: 'v2', walkaboutCode: 'WB-2', originalScheduledDate: '2026-12-20', scheduledDate: '2026-12-20' })],
+      locations: [location({})],
+      commentary: 'Delivery was affected by records still to verify. The next step is to confirm those matches.',
+    })
+    const pdf = await renderPmgPdf(result)
+    assert.equal(pdf.subarray(0, 5).toString(), '%PDF-')
+    assert.match(pdf.toString('latin1'), /595\.28 841\.89/)
+    const pages = pdf.toString('latin1').match(/\/Type \/Page[^s]/g)
+    assert.ok(pages.length >= 2)
   })
 })
 

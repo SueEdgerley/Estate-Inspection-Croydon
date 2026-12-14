@@ -15,6 +15,7 @@ const visits = [
   ['WB-2404', '2026-11-04', '2026-11-04', 'cancelled', 'Officer B', 'Manager A', 'Manager B', 'Officer C', 'Brigstock Road'],
   ['WB-2405', '2026-11-18', '2026-11-18', 'scheduled', 'Officer A', 'Manager A', 'Manager B', 'Officer C', 'Pawsons Road'],
   ['WB-2406', '2026-12-16', '2026-12-16', 'scheduled', 'Officer B', 'Manager A', 'Manager B', 'Officer C', 'Drayton Road'],
+  ['WB-2408', '2026-12-02', '2026-12-02', 'scheduled', 'Officer A', 'Manager A', 'Manager B', 'Officer C', 'Abbey Court gate'],
   ['WB-2301', '2026-07-22', '2026-10-28', 'scheduled', 'Officer A', 'Manager A', 'Manager B', 'Officer C', 'Moved in from July'],
 ].map(([code, original, current, status, officer, tom, etm, rio, point]) => ({
   id: code,
@@ -37,6 +38,7 @@ const locations = [
   ['l5', 'WB-2403', 'Church Road', 'b5'],
   ['l6', 'WB-2405', 'Pawsons Road', ''],
   ['l7', 'WB-2406', 'Drayton Road', 'b6'],
+  ['l9', 'WB-2408', 'Abbey Court', 'b1'],
   ['l8', 'WB-2301', 'Grosvenor Road', 'b7'],
 ].map(([id, visitId, address, blockId]) => ({
   id, visitId, address, blockId, postcode: 'CR0 1AA', estateName: address.split(' ')[0], active: true,
@@ -47,10 +49,12 @@ const matches = [
   { id: 'm2', locationId: 'l2', reviewState: 'confirmed', matchKind: 'inspection', inspectionId: 'insp-1' },
   { id: 'm3', locationId: 'l3', reviewState: 'confirmed', matchKind: 'external', evidenceNote: 'Paper register signed by the officer.', completedOn: '2026-10-21' },
   { id: 'm4', locationId: 'l5', reviewState: 'proposed', matchKind: 'inspection', inspectionId: 'insp-9' },
+  { id: 'm5', locationId: 'l9', reviewState: 'confirmed', matchKind: 'inspection', inspectionId: 'insp-2' },
 ]
 
 const inspections = [
   { id: 'insp-1', status: 'submitted', type: 'estate_walkabout', submitted_at: '2026-10-07T15:00:00Z', location_label: 'Abbey Court', inspector_name: 'Officer A' },
+  { id: 'insp-2', status: 'submitted', type: 'estate_walkabout', submitted_at: '2026-12-02T15:00:00Z', location_label: 'Abbey Court', inspector_name: 'Officer A' },
   { id: 'insp-extra', status: 'submitted', type: 'estate_walkabout', submitted_at: '2026-11-12T11:00:00Z', location_label: 'Oaklea extra visit', inspector_name: 'Officer B' },
   { id: 'insp-draft', status: 'draft', type: 'estate_walkabout', location_label: 'Draft only' },
 ]
@@ -63,6 +67,7 @@ const actions = [
   { id: 'a5', inspectionId: 'insp-extra', questionId: 'ew_it_bulk_refuse_removal', title: 'Fly-tipping at the bin store', category: 'estate_walkabout', status: 'open', createdAt: '2026-11-12T11:00:00Z' },
   { id: 'a6', inspectionId: 'insp-1', questionId: 'ew_it_grounds', title: 'Grass and hedges', category: 'estate_walkabout', status: 'open', supersededBy: 'a2', createdAt: '2026-10-08T09:00:00Z' },
   { id: 'a7', inspectionId: 'insp-1', questionId: 'ew_improve', title: 'Estate improvement opportunity by the hall', category: 'estate_walkabout', status: 'open', createdAt: '2026-10-07T15:00:00Z' },
+  { id: 'a8', inspectionId: 'insp-2', questionId: 'ew_it_bulk_refuse_removal', title: 'Bulk refuse by the chute', category: 'estate_walkabout', status: 'open', createdAt: '2026-12-02T15:00:00Z' },
 ]
 
 const report = buildPmgReport({
@@ -74,7 +79,7 @@ const report = buildPmgReport({
   financialYearStart: 2026,
   quarter: 3,
   today,
-  commentary: 'Completion is ahead of the same quarter last year for the blocks with confirmed records. Fire door closers and parking markings remain open and should be reviewed with the estate team before the January PMG.',
+  commentary: 'Delivery was affected where historical walkabouts still have no confirmed record, so those visits are shown as unverified rather than overdue. Next, the housing team will confirm those matches before the January meeting, and the estate team will close the open fire-door and parking actions.',
 })
 
 const outDir = process.argv[2] || '/opt/cursor/artifacts'

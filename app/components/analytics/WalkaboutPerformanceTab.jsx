@@ -167,6 +167,12 @@ export default function WalkaboutPerformanceTab() {
       {error ? <p style={{ color: '#991b1b' }}>{error}</p> : null}
       {summary ? (
         <>
+          <p style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', marginTop: 0 }}>
+            <a href={`/api/analytics/walkabout-performance?${downloadQuery(filters, commentary, 'pdf')}`} style={{ display: 'inline-block', background: '#8A1566', color: '#fff', textDecoration: 'none', fontWeight: 700, padding: '0.55rem 0.9rem', borderRadius: 6 }}>
+              Download PDF report
+            </a>
+            <span style={{ color: '#4b5563', fontSize: '0.9rem' }}>Uses this quarter, the officer, manager and estate filters, and the management commentary.</span>
+          </p>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))', gap: '0.75rem', marginBottom: '1rem' }}>
             {figures.map(([id, label, value]) => (
               <button key={id} type="button" style={{ ...card, outline: drill === id ? '2px solid #1d4e89' : 'none' }} onClick={() => DRILL[id] && setDrill(drill === id ? '' : id)}>
@@ -176,8 +182,9 @@ export default function WalkaboutPerformanceTab() {
             ))}
           </div>
           <p style={{ fontSize: '0.95rem', color: '#374151', background: '#FDF2F8', border: '1px solid #F5D0E6', borderRadius: 8, padding: '0.75rem 0.9rem' }}>
-            {report.locationExplanation} Confirmed in the app {summary.inAppCompletions}. Recorded outside the app {summary.externalCompletions}.
+            Visits due {report.headline.visitsDue} (scheduled minus not yet due). {report.locationExplanation} Confirmed in the app {summary.inAppCompletions}. Recorded outside the app {summary.externalCompletions}.
             {summary.uncertainMatches ? ` ${summary.uncertainMatches} match${summary.uncertainMatches === 1 ? '' : 'es'} still need review and do not count as complete.` : ''}
+            {' '}{report.completionExplanation}
           </p>
           <h3 style={{ fontSize: '1.05rem', color: '#8A1566' }}>Quarterly comparison</h3>
           <div style={{ overflowX: 'auto', marginBottom: '1rem' }}>
@@ -245,12 +252,14 @@ export default function WalkaboutPerformanceTab() {
           <section style={{ marginTop: '1.25rem', padding: '0.9rem', border: '1px solid #8A1566', borderRadius: 8 }}>
             <h3 style={{ margin: '0 0 0.35rem', fontSize: '1.05rem', color: '#8A1566' }}>Management commentary</h3>
             <p style={{ marginTop: 0, color: '#4b5563', fontSize: '0.9rem' }}>
-              Edit this before you download the report. The PDF uses this wording.
+              What affected delivery, and what is being done next. The PDF uses this wording.
             </p>
             <textarea value={commentary} onChange={(event) => setCommentary(event.target.value)} rows={5} style={{ display: 'block', width: '100%', font: 'inherit' }} />
           </section>
-          <p style={{ display: 'flex', gap: 16 }}>
-            <a href={`/api/analytics/walkabout-performance?${downloadQuery(filters, commentary, 'pdf')}`}>Download PMG report (PDF)</a>
+          <p style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
+            <a href={`/api/analytics/walkabout-performance?${downloadQuery(filters, commentary, 'pdf')}`} style={{ display: 'inline-block', background: '#8A1566', color: '#fff', textDecoration: 'none', fontWeight: 700, padding: '0.55rem 0.9rem', borderRadius: 6 }}>
+              Download PDF report
+            </a>
             <a href={`/api/analytics/walkabout-performance?${downloadQuery(filters, commentary, 'csv')}`}>Download figures (CSV)</a>
             <a href={`/api/analytics/walkabout-performance?${downloadQuery(filters, commentary, 'xlsx')}`}>Download figures (Excel)</a>
           </p>
