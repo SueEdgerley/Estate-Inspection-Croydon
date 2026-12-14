@@ -79,7 +79,7 @@ const report = buildPmgReport({
   financialYearStart: 2026,
   quarter: 3,
   today,
-  commentary: 'Delivery was affected where historical walkabouts still have no confirmed record, so those visits are shown as unverified rather than overdue. Next, the housing team will confirm those matches before the January meeting, and the estate team will close the open fire-door and parking actions.',
+  commentary: 'Two historical walkabouts still need their completion records verified. The housing team will check those records before the January meeting.',
 })
 
 const outDir = process.argv[2] || '/opt/cursor/artifacts'
@@ -145,4 +145,10 @@ ${report.quarterComparison.map((quarter) => `<tr><td>${quarter.label}</td><td>${
 <p class="note">${report.notes.join(' ')}</p>
 </body></html>`
 fs.writeFileSync(`${outDir}/walkabout-performance-preview.html`, html)
-console.log(JSON.stringify({ summary: report.summary, themes: report.themes, actions: report.actions }, null, 2))
+console.log(JSON.stringify({
+  headline: report.headline.completionHeadline,
+  analyticsCard: `${report.headline.completed} of ${report.headline.visitsDue} (${report.headline.dueCompletionPct}%)`,
+  unverified: report.headline.unverified,
+  commentary: report.commentary,
+  summary: report.summary,
+}, null, 2))
