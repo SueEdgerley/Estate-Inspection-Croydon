@@ -28,6 +28,7 @@ import {
 import { buildStandardTemplateBuffer, readScheduleWorkbook } from '../lib/walkabout-schedule/workbook.js'
 import { buildWebsiteExportRows } from '../lib/walkabout-schedule/website-export.js'
 import { WEBSITE_COLUMNS } from '../lib/walkabout-schedule/constants.js'
+import { planLocationSplit } from '../lib/walkabout-schedule/split-location.js'
 
 const blocks = [
   { id: 'blk_abbey', name: 'Abbey Court 1-4 & 6-12', postcode: 'CR8 2EE', active: true },
@@ -665,6 +666,151 @@ describe('module boundaries', () => {
       assert.equal(store.toLowerCase().includes(statement.toLowerCase()), false, statement)
     }
     assert.match(store, /FROM inspections i/)
+  })
+})
+
+describe('splitting an unmatched location', () => {
+  const catalogue = [
+    { id: 'blk_1_11', name: 'Chertsey Crescent 1-11', postcode: 'CR0 0DA', active: true },
+    { id: 'blk_13_17', name: 'Chertsey Crescent 13-17', postcode: 'CR0 0DA', active: true },
+    { id: 'blk_wide', name: 'Chertsey Crescent 1-17', postcode: 'CR0 0DA', active: false },
+  ]
+  function sample() {
+    const visit = {
+      id: 'wsv_june',
+      walkaboutCode: 'WB-2026-0100',
+      originalScheduledDate: '2026-06-19',
+      scheduledDate: '2026-06-19',
+      startTime: '10:00',
+      meetingPoint: 'Outside 7-17 The Lawns',
+      housingOfficerName: 'Moriliat Abdul-Qadir',
+      eventLog: [],
+    }
+    const october = {
+      ...visit,
+      id: 'wsv_october',
+      walkaboutCode: 'WB-2026-0200',
+      originalScheduledDate: '2026-10-19',
+      scheduledDate: '2026-10-19',
+    }
+    const juneLocation = {
+      id: 'wsl_june',
+      visitId: visit.id,
+      sourceKey: 'legacy:june',
+      address: 'Chertsey Crescent 1-17',
+      postcode: 'CR0 0DA',
+      blockId: null,
+      active: true,
+      meetingPointRaw: 'Outside 7-17 The Lawns',
+    }
+    const octoberLocation = {
+      ...juneLocation,
+      id: 'wsl_october',
+      visitId: october.id,
+      sourceKey: 'legacy:october',
+    }
+    const brigstock = {
+      id: 'wsl_brigstock',
+      visitId: 'wsv_brigstock',
+      sourceKey: 'legacy:brigstock',
+      address: 'Brigstock Road 157-157J',
+      postcode: 'CR7 7JB',
+      blockId: null,
+      active: true,
+    }
+    return { visit, october, juneLocation, octoberLocation, brigstock }
+  }
+
+  it('keeps one visit and two linked locations, including the original address in the history', () => {
+    const { visit, october, juneLocation, octoberLocation, brigstock } = sample()
+    let sequence = 0
+    const plan = planLocationSplit({
+      location: juneLocation,
+      locations: [juneLocation, octoberLocation, brigstock],
+      visits: [visit, october],
+      catalogue,
+      blockIds: ['blk_1_11', 'blk_13_17'],
+      sameAddress: true,
+      createId: (prefix) => `${prefix}_${++sequence}`,
+      by: 'admin@example.com',
+      now: '2026-12-14T12:00:00.000Z',
+    })
+    assert.equal(plan.dates.length, 2)
+    assert.deepEqual(plan.dates.map((item) => item.scheduledDate), ['2026-06-19', '2026-10-19'])
+    assert.equal(plan.dates.some((item) => item.originalAddress === 'Brigstock Road 157-157J'), false)
+    for (const date of plan.dates) {
+      assert.equal(date.meetingPoint, 'Outside 7-17 The Lawns')
+      assert.equal(date.housingOfficerName, 'Moriliat Abdul-Qadir')
+      assert.equal(date.startTime, '10:00')
+      assert.equal(date.originalAddress, 'Chertsey Crescent 1-17')
+      assert.deepEqual(date.locations.map((item) => item.address), [
+        'Chertsey Crescent 1-11',
+        'Chertsey Crescent 13-17',
+      ])
+    }
+    assert.equal(plan.updateLocations.length, 2)
+    assert.equal(plan.createLocations.length, 2)
+    assert.equal(plan.visitUpdates.length, 2)
+    for (const update of plan.visitUpdates) {
+      assert.deepEqual(Object.keys(update.changes), ['eventLog'])
+      const event = update.changes.eventLog.at(-1)
+      assert.equal(event.action, 'location_split')
+      assert.equal(event.originalAddress, 'Chertsey Crescent 1-17')
+      assert.equal(event.originalPostcode, 'CR0 0DA')
+    }
+    assert.equal(plan.visitUpdates[0].changes.eventLog.at(-1).walkaboutCode, 'WB-2026-0100')
+    assert.equal(visit.scheduledDate, '2026-06-19')
+    assert.equal(visit.meetingPoint, 'Outside 7-17 The Lawns')
+  })
+
+  it('does not add the same locations again when the split is repeated', () => {
+    const { visit, juneLocation } = sample()
+    let sequence = 0
+    const first = planLocationSplit({
+      location: juneLocation,
+      locations: [juneLocation],
+      visits: [visit],
+      catalogue,
+      blockIds: ['blk_1_11', 'blk_13_17'],
+      createId: (prefix) => `${prefix}_${++sequence}`,
+      now: '2026-12-14T12:00:00.000Z',
+    })
+    const updated = { ...juneLocation, ...first.updateLocations[0].changes }
+    const created = first.createLocations[0]
+    const second = planLocationSplit({
+      location: updated,
+      locations: [updated, created],
+      visits: [{ ...visit, eventLog: first.visitUpdates[0].changes.eventLog }],
+      catalogue,
+      blockIds: ['blk_1_11', 'blk_13_17'],
+      createId: (prefix) => `${prefix}_${++sequence}`,
+      now: '2026-12-14T12:05:00.000Z',
+    })
+    assert.equal(second.unchanged, true)
+    assert.equal(second.updateLocations.length, 0)
+    assert.equal(second.createLocations.length, 0)
+    assert.equal(second.visitUpdates.length, 0)
+    assert.equal(second.dates[0].locations.every((item) => item.action === 'already'), true)
+  })
+
+  it('rejects a single block and an inactive catalogue block', () => {
+    const { visit, juneLocation } = sample()
+    assert.throws(() => planLocationSplit({
+      location: juneLocation,
+      locations: [juneLocation],
+      visits: [visit],
+      catalogue,
+      blockIds: ['blk_1_11'],
+      createId: () => 'wsl_new',
+    }), { code: 'BLOCK_REQUIRED' })
+    assert.throws(() => planLocationSplit({
+      location: juneLocation,
+      locations: [juneLocation],
+      visits: [visit],
+      catalogue,
+      blockIds: ['blk_1_11', 'blk_wide'],
+      createId: () => 'wsl_new',
+    }), { code: 'BLOCK_REQUIRED' })
   })
 })
 

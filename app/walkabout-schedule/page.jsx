@@ -32,6 +32,11 @@ export default function WalkaboutSchedulePage() {
   const [external, setExternal] = useState({ locationId: '', completedOn: '', evidenceNote: '', evidenceReference: '' })
   const [linkQuery, setLinkQuery] = useState('')
   const [linkChoice, setLinkChoice] = useState({})
+  const [splitLocationId, setSplitLocationId] = useState('')
+  const [splitQuery, setSplitQuery] = useState('')
+  const [splitBlockIds, setSplitBlockIds] = useState([])
+  const [splitSameAddress, setSplitSameAddress] = useState(true)
+  const [splitPreview, setSplitPreview] = useState(null)
 
   const loadReport = useCallback(async (year, quarterNumber) => {
     setError('')
@@ -131,6 +136,35 @@ export default function WalkaboutSchedulePage() {
       return
     }
     await loadReport(fy, quarter)
+  }
+
+  function clearSplitPreview() {
+    setSplitPreview(null)
+  }
+
+  async function requestSplit(confirm) {
+    if (!splitLocationId || splitBlockIds.length < 2) return
+    setError('')
+    setBusy(true)
+    const response = await fetch(`/api/walkabout-schedule/locations/${splitLocationId}/split`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ blockIds: splitBlockIds, sameAddress: splitSameAddress, confirm }),
+    })
+    const body = await response.json().catch(() => ({}))
+    setBusy(false)
+    if (!response.ok) {
+      setError(body.error || 'The split was not saved.')
+      return
+    }
+    setSplitPreview(body)
+    if (confirm && body.saved) {
+      setMessage('Split saved. The visit is unchanged apart from the new block rows, and the original address is in the visit history.')
+      setSplitBlockIds([])
+      setSplitQuery('')
+      await loadReport(fy, quarter)
+    }
   }
 
   async function linkBlock(locationId, sameAddress) {
@@ -283,6 +317,132 @@ export default function WalkaboutSchedulePage() {
                 ))}
               </tbody>
             </table>
+            <div style={{ marginTop: 16 }}>
+              <h3 style={{ marginBottom: 8, fontSize: '1rem' }}>Split one unmatched address</h3>
+              <p style={{ marginTop: 0 }}>
+                One scheduled row can hold one block. Choose two or more active blocks to keep them on the same walkabout.
+                The first block you add stays on the existing row, and each further block is a new location on that visit.
+                Chertsey Crescent 1–17, for example, can become 1–11 and 13–17. Preview the dates before saving.
+                Leave an address unmatched when its catalogue coverage is not confirmed.
+              </p>
+              <label style={{ display: 'block', marginBottom: 8 }}>
+                Unmatched location
+                <select
+                  value={splitLocationId}
+                  onChange={(event) => {
+                    setSplitLocationId(event.target.value)
+                    clearSplitPreview()
+                  }}
+                  style={{ display: 'block', width: '100%', marginTop: 4 }}
+                >
+                  <option value="">Choose an unmatched address</option>
+                  {report.unmatchedLocations.map((location) => (
+                    <option key={location.id} value={location.id}>
+                      {location.scheduledDate} · {location.walkaboutCode} · {location.address}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label style={{ display: 'block', marginBottom: 8 }}>
+                Find active blocks
+                <input
+                  value={splitQuery}
+                  onChange={(event) => setSplitQuery(event.target.value)}
+                  placeholder="Name or postcode, such as Chertsey Crescent"
+                  style={{ display: 'block', width: '100%', marginTop: 4 }}
+                />
+              </label>
+              {splitBlockChoices(report.blocks, splitQuery, splitBlockIds).length > 0 ? (
+                <ul style={{ marginTop: 0 }}>
+                  {splitBlockChoices(report.blocks, splitQuery, splitBlockIds).map((block) => (
+                    <li key={block.id}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSplitBlockIds((current) => [...current, block.id])
+                          clearSplitPreview()
+                        }}
+                      >
+                        Add {block.name} ({block.postcode})
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              {splitBlockIds.length > 0 ? (
+                <ol>
+                  {splitBlockIds.map((id) => {
+                    const block = (report.blocks || []).find((item) => item.id === id)
+                    return (
+                      <li key={id}>
+                        {block ? `${block.name} (${block.postcode})` : id}
+                        <button
+                          type="button"
+                          style={{ marginLeft: 8 }}
+                          onClick={() => {
+                            setSplitBlockIds((current) => current.filter((item) => item !== id))
+                            clearSplitPreview()
+                          }}
+                        >
+                          Remove
+                        </button>
+                      </li>
+                    )
+                  })}
+                </ol>
+              ) : null}
+              <label style={{ display: 'block', marginBottom: 8 }}>
+                <input
+                  type="checkbox"
+                  checked={splitSameAddress}
+                  onChange={(event) => {
+                    setSplitSameAddress(event.target.checked)
+                    clearSplitPreview()
+                  }}
+                />
+                {' '}Apply this split to every unmatched date for the same address
+              </label>
+              <button type="button" onClick={() => requestSplit(false)} disabled={busy || !splitLocationId || splitBlockIds.length < 2}>
+                Preview split
+              </button>
+              {splitPreview ? (
+                <div style={{ marginTop: 12 }}>
+                  <p>
+                    {splitPreview.originalAddress} stays on the same walkabout. The date, officer, meeting point and walkabout ID do not change.
+                    The original address is kept in the visit history.
+                  </p>
+                  <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                    <thead>
+                      <tr>
+                        {['Date', 'Walkabout', 'Original address', 'Locations after the split'].map((heading) => (
+                          <th key={heading} style={{ textAlign: 'left', borderBottom: '1px solid #e5e7eb', padding: 6 }}>{heading}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(splitPreview.dates || []).map((date) => (
+                        <tr key={date.locationId}>
+                          <td style={{ padding: 6 }}>{date.scheduledDate}{date.changed ? '' : ' (already split)'}</td>
+                          <td style={{ padding: 6 }}>{date.walkaboutCode}</td>
+                          <td style={{ padding: 6 }}>{date.originalAddress}</td>
+                          <td style={{ padding: 6 }}>
+                            {(date.locations || []).map((item) => `${item.address} (${item.postcode})`).join('; ')}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <button
+                    type="button"
+                    style={{ marginTop: 8 }}
+                    onClick={() => requestSplit(true)}
+                    disabled={busy || splitPreview.unchanged || splitPreview.saved}
+                  >
+                    Save split
+                  </button>
+                </div>
+              ) : null}
+            </div>
           </>
         )}
       </section>
@@ -354,6 +514,17 @@ export default function WalkaboutSchedulePage() {
       </section>
     </main>
   )
+}
+
+function splitBlockChoices(blocks, query, selectedIds) {
+  const needle = String(query || '').trim().toLowerCase()
+  if (!needle) return []
+  const selected = new Set(selectedIds || [])
+  return (blocks || []).filter((block) => (
+    block.active !== false
+    && !selected.has(block.id)
+    && `${block.name} ${block.postcode}`.toLowerCase().includes(needle)
+  ))
 }
 
 function blockOptions(blocks, query) {
