@@ -28,6 +28,7 @@ import {
 import { buildStandardTemplateBuffer, readScheduleWorkbook } from '../lib/walkabout-schedule/workbook.js'
 import { buildWebsiteExportRows } from '../lib/walkabout-schedule/website-export.js'
 import { WEBSITE_COLUMNS } from '../lib/walkabout-schedule/constants.js'
+import { blockOptions } from '../lib/walkabout-schedule/block-options.js'
 
 const blocks = [
   { id: 'blk_abbey', name: 'Abbey Court 1-4 & 6-12', postcode: 'CR8 2EE', active: true },
@@ -665,6 +666,37 @@ describe('module boundaries', () => {
       assert.equal(store.toLowerCase().includes(statement.toLowerCase()), false, statement)
     }
     assert.match(store, /FROM inspections i/)
+  })
+})
+
+describe('block catalogue search', () => {
+  const catalogue = []
+  for (let index = 0; index < 40; index += 1) {
+    catalogue.push({ id: `academy_${index}`, name: `Academy Gardens ${index}`, postcode: 'CR0 1AA', active: true })
+  }
+  catalogue.push(
+    { id: 'brigstock_range', name: 'Brigstock Road 146-158B', postcode: 'CR7 7JB', active: true },
+    { id: 'brigstock_exact', name: 'Brigstock Road 155-155A', postcode: 'CR7 7JB', active: true },
+    { id: 'chertsey_inactive', name: 'Chertsey Crescent 1-17', postcode: 'CR0 0DA', active: false },
+    { id: 'chertsey_active', name: 'Chertsey Crescent 1-11', postcode: 'CR0 0DA', active: true },
+  )
+
+  it('does not fill the dropdown with the first page of names', () => {
+    assert.deepEqual(blockOptions(catalogue, ''), [])
+    assert.deepEqual(blockOptions(catalogue, '   '), [])
+  })
+
+  it('searches the whole active catalogue by name or postcode', () => {
+    assert.deepEqual(blockOptions(catalogue, 'brigstock').map((block) => block.name), [
+      'Brigstock Road 146-158B',
+      'Brigstock Road 155-155A',
+    ])
+    assert.equal(blockOptions(catalogue, 'CR77JB').length, 2)
+    assert.deepEqual(blockOptions(catalogue, 'chertsey').map((block) => block.id), ['chertsey_active'])
+  })
+
+  it('returns every match when more than 30 blocks match', () => {
+    assert.equal(blockOptions(catalogue, 'academy').length, 40)
   })
 })
 
