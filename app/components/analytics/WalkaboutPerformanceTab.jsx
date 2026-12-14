@@ -108,7 +108,7 @@ export default function WalkaboutPerformanceTab() {
   const figures = summary ? [
     ['scheduled', 'Scheduled', summary.scheduled],
     ['completed', 'Confirmed completed', summary.completed],
-    ['rate', 'Confirmed completion', summary.completionPct == null ? '—' : `${summary.completionPct}%`],
+    ['rate', 'Visits due confirmed complete', report.headline.dueCompletionPct == null ? '—' : `${report.headline.completed} of ${report.headline.visitsDue} (${report.headline.dueCompletionPct}%)`],
     ['partial', 'Partially completed', summary.partiallyCompleted],
     ['unverified', 'Unverified historical', summary.unverified],
     ['overdue', 'Confirmed overdue', summary.overdue],
@@ -172,6 +172,10 @@ export default function WalkaboutPerformanceTab() {
               Download PDF report
             </a>
             <span style={{ color: '#4b5563', fontSize: '0.9rem' }}>Uses this quarter, the officer, manager and estate filters, and the management commentary.</span>
+          </p>
+          <p style={{ margin: '0 0 0.75rem', fontSize: '1.15rem', fontWeight: 700, color: '#1E3A8A' }}>
+            {report.headline.completionHeadline}
+            <span style={{ color: '#B45309', marginLeft: 16 }}>{report.headline.unverified} unverified</span>
           </p>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))', gap: '0.75rem', marginBottom: '1rem' }}>
             {figures.map(([id, label, value]) => (

@@ -108,7 +108,7 @@ const bars = report.themes.map((theme) => `
 const cards = [
   ['Scheduled', report.summary.scheduled],
   ['Completed', report.summary.completed],
-  ['Completion', `${report.summary.completionPct}%`],
+  ['Visits due confirmed complete', report.headline.completionHeadline],
   ['Partially completed', report.summary.partiallyCompleted],
   ['Outstanding', report.summary.outstanding],
   ['Overdue', report.summary.overdue],

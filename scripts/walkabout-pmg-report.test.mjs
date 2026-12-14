@@ -275,7 +275,43 @@ describe('pdf report figures', () => {
     assert.equal(headline.locationsScheduled, result.summary.locationsScheduled)
     assert.equal(headline.locationsScheduled, headline.locationsDue + headline.locationsNotYetDue)
     assert.equal(result.summary.scheduled, 2)
-    assert.match(result.completionExplanation, new RegExp(`${result.summary.completionPct}% is ${result.summary.completed} confirmed completed visits divided by ${result.summary.scheduled} scheduled visits`))
+    assert.equal(result.headline.dueCompletionPct, 0)
+    assert.equal(result.headline.completionHeadline, '0 of 1 visits due confirmed complete (0%)')
+    const sample = report({
+      visits: [
+        visit({ id: 'done-a' }),
+        visit({ id: 'done-b', originalScheduledDate: '2026-10-08', scheduledDate: '2026-10-08' }),
+        visit({ id: 'partial', originalScheduledDate: '2026-10-14', scheduledDate: '2026-10-14' }),
+        visit({ id: 'missing-a', originalScheduledDate: '2026-10-20', scheduledDate: '2026-10-20' }),
+        visit({ id: 'missing-b', originalScheduledDate: '2026-11-18', scheduledDate: '2026-11-18' }),
+        visit({ id: 'future', originalScheduledDate: '2026-12-16', scheduledDate: '2026-12-16' }),
+        visit({ id: 'cancelled', status: 'cancelled', originalScheduledDate: '2026-11-04', scheduledDate: '2026-11-04' }),
+      ],
+      locations: [
+        location({ id: 'la', visitId: 'done-a' }),
+        location({ id: 'lb', visitId: 'done-b' }),
+        location({ id: 'lp1', visitId: 'partial' }),
+        location({ id: 'lp2', visitId: 'partial', blockId: 'b2' }),
+        location({ id: 'lm1', visitId: 'missing-a' }),
+        location({ id: 'lm2', visitId: 'missing-b' }),
+        location({ id: 'lf', visitId: 'future' }),
+      ],
+      matches: [
+        { id: 'ma', locationId: 'la', reviewState: 'confirmed', matchKind: 'inspection', inspectionId: 'ia' },
+        { id: 'mb', locationId: 'lb', reviewState: 'confirmed', matchKind: 'inspection', inspectionId: 'ib' },
+        { id: 'mp', locationId: 'lp1', reviewState: 'confirmed', matchKind: 'inspection', inspectionId: 'ip' },
+      ],
+    })
+    assert.equal(sample.summary.scheduled, 6)
+    assert.equal(sample.summary.notYetDue, 1)
+    assert.equal(sample.headline.visitsDue, 5)
+    assert.equal(sample.headline.completed, 2)
+    assert.equal(sample.headline.unverified, 2)
+    assert.equal(sample.headline.dueCompletionPct, 40)
+    assert.equal(sample.headline.completionHeadline, '2 of 5 visits due confirmed complete (40%)')
+    assert.equal(sample.summary.completionPct, 33.3)
+    assert.match(result.completionExplanation, /confirmed completed visits divided by visits due/)
+    assert.match(result.completionExplanation, /not yet due stay in the scheduled total and are left out of this rate/)
     assert.match(result.filterLine, /Housing officer: Nafessah/)
     assert.equal(result.recordsToVerify.length, result.summary.unverified)
   })
