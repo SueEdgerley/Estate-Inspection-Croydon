@@ -61,6 +61,7 @@ model Inspection {
   tasks                Task[]
   outboundEmails       OutboundEmail[]
   inspectionUpdates    InspectionUpdate[]
+  walkaboutScheduleMatches WalkaboutScheduleMatch[]
 
   @@map("inspections")
 }
@@ -160,6 +161,7 @@ model Block {
   userAssignments UserAssignment[]
   appUserEstateAssignments AppUserEstateAssignment[]
   caretakerSchedules CaretakerSchedule[]
+  walkaboutScheduleLocations WalkaboutScheduleLocation[]
 
   @@map("blocks")
 }
@@ -455,4 +457,109 @@ model PhotobookImportRaw {
   sourceStatus         String? @map("source_status") @db.Text
 
   @@map("photobook_import_raw")
+}
+
+/// Quarterly estate walkabout schedule. Independent of inspection submission.
+model WalkaboutScheduleImport {
+  id         String   @id @db.VarChar(255)
+  sourceType String   @map("source_type") @db.VarChar(50)
+  fileName   String?  @map("file_name") @db.VarChar(500)
+  importedBy String?  @map("imported_by") @db.VarChar(255)
+  rowCount   Int?     @map("row_count")
+  summary    Json?    @db.JsonB
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  visits WalkaboutScheduleVisit[]
+
+  @@map("walkabout_schedule_imports")
+}
+
+model WalkaboutScheduleVisit {
+  id                          String    @id @db.VarChar(255)
+  walkaboutCode               String    @map("walkabout_code") @db.VarChar(50)
+  importId                    String?   @map("import_id") @db.VarChar(255)
+  sourceType                  String    @map("source_type") @db.VarChar(50)
+  sourceKey                   String    @map("source_key") @db.VarChar(128)
+  legacyGroupKey              String?   @map("legacy_group_key") @db.VarChar(128)
+  originalScheduledDate       DateTime  @map("original_scheduled_date") @db.Date
+  scheduledDate               DateTime  @map("scheduled_date") @db.Date
+  startTime                   String?   @map("start_time") @db.VarChar(20)
+  meetingPoint                String?   @map("meeting_point") @db.Text
+  meetingPointVariants        Json      @default("[]") @map("meeting_point_variants") @db.JsonB
+  housingOfficerName          String?   @map("housing_officer_name") @db.VarChar(255)
+  tenancyOperationalManager   String?   @map("tenancy_operational_manager") @db.VarChar(255)
+  estateTeamManager           String?   @map("estate_team_manager") @db.VarChar(255)
+  rioName                     String?   @map("rio_name") @db.VarChar(255)
+  status                      String    @default("scheduled") @db.VarChar(30)
+  cancelNote                  String?   @map("cancel_note") @db.Text
+  cancelledAt                 DateTime? @map("cancelled_at") @db.Timestamptz
+  cancelledBy                 String?   @map("cancelled_by") @db.VarChar(255)
+  eventLog                    Json      @default("[]") @map("event_log") @db.JsonB
+  createdAt                   DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt                   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  importRecord WalkaboutScheduleImport? @relation(fields: [importId], references: [id], onDelete: SetNull)
+  locations    WalkaboutScheduleLocation[]
+
+  @@unique([walkaboutCode])
+  @@unique([sourceKey])
+  @@index([scheduledDate])
+  @@index([originalScheduledDate])
+  @@map("walkabout_schedule_visits")
+}
+
+model WalkaboutScheduleLocation {
+  id                 String   @id @db.VarChar(255)
+  visitId            String   @map("visit_id") @db.VarChar(255)
+  sourceKey          String   @map("source_key") @db.VarChar(180)
+  sourceRowNumber    Int?     @map("source_row_number")
+  legacySlot         Int?     @map("legacy_slot")
+  address            String   @db.VarChar(500)
+  postcode           String?  @db.VarChar(20)
+  estateName         String?  @map("estate_name") @db.VarChar(255)
+  blockId            String?  @map("block_id") @db.VarChar(255)
+  sourceBlockRef     String?  @map("source_block_ref") @db.VarChar(255)
+  blockMatchMethod   String?  @map("block_match_method") @db.VarChar(40)
+  meetingPointRaw    String?  @map("meeting_point_raw") @db.Text
+  meetingPointAlt    String?  @map("meeting_point_alt") @db.Text
+  active             Boolean  @default(true)
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt          DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  visit    WalkaboutScheduleVisit @relation(fields: [visitId], references: [id], onDelete: Cascade)
+  block    Block?                 @relation(fields: [blockId], references: [id], onDelete: SetNull)
+  matches  WalkaboutScheduleMatch[]
+
+  @@unique([sourceKey])
+  @@index([visitId])
+  @@index([blockId])
+  @@map("walkabout_schedule_locations")
+}
+
+model WalkaboutScheduleMatch {
+  id                String    @id @db.VarChar(255)
+  locationId        String    @map("location_id") @db.VarChar(255)
+  matchKind         String    @map("match_kind") @db.VarChar(30)
+  reviewState       String    @map("review_state") @db.VarChar(30)
+  inspectionId      String?   @map("inspection_id") @db.VarChar(255)
+  matchMethod       String?   @map("match_method") @db.VarChar(40)
+  confidence        String?   @db.VarChar(30)
+  dateDeltaDays     Int?      @map("date_delta_days")
+  completedOn       DateTime? @map("completed_on") @db.Date
+  evidenceNote      String?   @map("evidence_note") @db.Text
+  evidenceReference String?   @map("evidence_reference") @db.Text
+  recordedBy        String?   @map("recorded_by") @db.VarChar(255)
+  recordedAt        DateTime? @map("recorded_at") @db.Timestamptz
+  reviewedBy        String?   @map("reviewed_by") @db.VarChar(255)
+  reviewedAt        DateTime? @map("reviewed_at") @db.Timestamptz
+  auditLog          Json      @default("[]") @map("audit_log") @db.JsonB
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt         DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  location   WalkaboutScheduleLocation @relation(fields: [locationId], references: [id], onDelete: Cascade)
+  inspection Inspection?               @relation(fields: [inspectionId], references: [id], onDelete: SetNull)
+
+  @@index([locationId])
+  @@index([inspectionId])
+  @@map("walkabout_schedule_matches")
 }

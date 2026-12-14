@@ -1,0 +1,401 @@
+'use client'
+
+import { useCallback, useEffect, useState } from 'react'
+import Link from 'next/link'
+
+const card = {
+  background: '#fff',
+  border: '1px solid #e5e7eb',
+  borderRadius: 8,
+  padding: '1rem 1.25rem',
+  marginBottom: '1rem',
+}
+
+function currentQuarter(date = new Date()) {
+  const month = date.getMonth() + 1
+  const year = date.getFullYear()
+  if (month >= 4) return { fy: String(year), quarter: String(Math.floor((month - 4) / 3) + 1) }
+  return { fy: String(year - 1), quarter: '4' }
+}
+
+export default function WalkaboutSchedulePage() {
+  const defaults = currentQuarter()
+  const [allowed, setAllowed] = useState(null)
+  const [fy, setFy] = useState(defaults.fy)
+  const [quarter, setQuarter] = useState(defaults.quarter)
+  const [report, setReport] = useState(null)
+  const [message, setMessage] = useState('')
+  const [error, setError] = useState('')
+  const [preview, setPreview] = useState(null)
+  const [file, setFile] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [external, setExternal] = useState({ locationId: '', completedOn: '', evidenceNote: '', evidenceReference: '' })
+  const [linkQuery, setLinkQuery] = useState('')
+  const [linkChoice, setLinkChoice] = useState({})
+
+  const loadReport = useCallback(async (year, quarterNumber) => {
+    setError('')
+    const response = await fetch(`/api/walkabout-schedule?fy=${year}&quarter=${quarterNumber}`, { credentials: 'include' })
+    const body = await response.json().catch(() => ({}))
+    if (response.status === 503) {
+      setReport(null)
+      setMessage(body.error || 'The schedule tables are not in the database yet.')
+      return
+    }
+    if (!response.ok) {
+      setError(body.error || 'The schedule could not be loaded.')
+      return
+    }
+    setMessage('')
+    setReport(body)
+  }, [])
+
+  useEffect(() => {
+    fetch('/api/admin/access', { credentials: 'include' })
+      .then((response) => {
+        setAllowed(response.ok)
+        if (response.ok) return loadReport(defaults.fy, defaults.quarter)
+        return null
+      })
+      .catch(() => setAllowed(false))
+  }, [defaults.fy, defaults.quarter, loadReport])
+
+  async function dryRun() {
+    if (!file) return
+    setBusy(true)
+    setError('')
+    const form = new FormData()
+    form.set('file', file)
+    const response = await fetch('/api/walkabout-schedule/dry-run', { method: 'POST', body: form, credentials: 'include' })
+    const body = await response.json().catch(() => ({}))
+    setBusy(false)
+    if (!response.ok) {
+      setError(body.error || 'The dry run failed.')
+      return
+    }
+    setPreview(body)
+  }
+
+  async function commitImport() {
+    if (!file) return
+    setBusy(true)
+    setError('')
+    const form = new FormData()
+    form.set('file', file)
+    const response = await fetch('/api/walkabout-schedule/import', { method: 'POST', body: form, credentials: 'include' })
+    const body = await response.json().catch(() => ({}))
+    setBusy(false)
+    if (!response.ok) {
+      setError(body.error || 'The import was not saved.')
+      return
+    }
+    setPreview(body)
+    setMessage('Import saved. Reimporting the same file updates these visits instead of adding a second copy.')
+    await loadReport(fy, quarter)
+  }
+
+  async function reverseLatestImport() {
+    const importId = report?.latestImport?.id
+    if (!importId || !report.latestImport.summary?.reversible) return
+    const confirmed = window.confirm(
+      'Reverse this import only? Visits it added are removed unless someone has rearranged, cancelled, confirmed, or manually linked them. Other schedules and inspection records stay.'
+    )
+    if (!confirmed) return
+    setBusy(true)
+    setError('')
+    const response = await fetch(`/api/walkabout-schedule/imports/${importId}/reverse`, {
+      method: 'POST',
+      credentials: 'include',
+    })
+    const body = await response.json().catch(() => ({}))
+    setBusy(false)
+    if (!response.ok) {
+      setError(body.error || 'The import was not reversed.')
+      return
+    }
+    setMessage(`Import reversed. ${body.deletedVisits || 0} visits and ${body.deletedLocations || 0} locations removed. ${body.keptCount || 0} protected records were left in place.`)
+    await loadReport(fy, quarter)
+  }
+
+  async function review(id, action) {
+    setError('')
+    const response = await fetch(`/api/walkabout-schedule/matches/${id}`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action }),
+    })
+    const body = await response.json().catch(() => ({}))
+    if (!response.ok) {
+      setError(body.error || 'The match was not updated.')
+      return
+    }
+    await loadReport(fy, quarter)
+  }
+
+  async function linkBlock(locationId, sameAddress) {
+    const blockId = linkChoice[locationId]
+    if (!blockId) return
+    setError('')
+    const response = await fetch(`/api/walkabout-schedule/locations/${locationId}/block`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ blockId, sameAddress }),
+    })
+    const body = await response.json().catch(() => ({}))
+    if (!response.ok) {
+      setError(body.error || 'The block was not linked.')
+      return
+    }
+    setMessage('Block link saved. A later import of the same workbook will keep this manual link.')
+    await loadReport(fy, quarter)
+  }
+
+  async function saveExternal(event) {
+    event.preventDefault()
+    setError('')
+    const response = await fetch(`/api/walkabout-schedule/locations/${external.locationId}/external`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(external),
+    })
+    const body = await response.json().catch(() => ({}))
+    if (!response.ok) {
+      setError(body.error || 'The outside-the-app completion was not saved.')
+      return
+    }
+    setExternal({ locationId: '', completedOn: '', evidenceNote: '', evidenceReference: '' })
+    await loadReport(fy, quarter)
+  }
+
+  if (allowed === null) return <main style={{ padding: '1.5rem' }}>Checking access…</main>
+  if (!allowed) {
+    return (
+      <main style={{ padding: '1.5rem' }}>
+        <p>You do not have permission to manage the walkabout schedule.</p>
+        <Link href="/admin">Back to admin</Link>
+      </main>
+    )
+  }
+
+  const figures = report?.report
+  return (
+    <main style={{ padding: '1.5rem', maxWidth: 1100, margin: '0 auto' }}>
+      <p style={{ marginTop: 0 }}><Link href="/admin">Admin</Link></p>
+      <h1 style={{ marginBottom: '0.25rem' }}>Walkabout schedule</h1>
+      <p style={{ color: '#374151' }}>
+        Quarterly PMG reporting for estate walkabouts. This schedule does not change inspection forms, submissions, PDFs, emails, or analytics.
+        From 2027/28, visits are grouped by walkabout ID. The 2026/27 spreadsheet can still be imported as a legacy file.
+      </p>
+      {error ? <p style={{ color: '#991b1b' }}>{error}</p> : null}
+      {message ? <p style={{ color: '#14532d' }}>{message}</p> : null}
+
+      <section style={card}>
+        <h2 style={{ marginTop: 0, fontSize: '1.1rem' }}>Template and website export</h2>
+        <p>
+          <a href="/api/walkabout-schedule/template?fy=2027">Download the 2027/28 template</a>
+          {' '}with current block IDs and staff.
+        </p>
+        <p>
+          <a href={`/api/walkabout-schedule/website-export?fy=${fy}`}>Download the website schedule for {fy}/{String(Number(fy) + 1).slice(-2)}</a>
+        </p>
+      </section>
+
+      <section style={card}>
+        <h2 style={{ marginTop: 0, fontSize: '1.1rem' }}>Import</h2>
+        <input type="file" accept=".xlsx" onChange={(event) => setFile(event.target.files?.[0] || null)} />
+        <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+          <button type="button" onClick={dryRun} disabled={!file || busy}>Dry run</button>
+          <button type="button" onClick={commitImport} disabled={!file || busy || !preview}>Save import</button>
+        </div>
+        {preview ? <Preview preview={preview} /> : null}
+        {report?.latestImport?.summary?.reversible ? (
+          <p style={{ marginBottom: 0 }}>
+            <button type="button" onClick={reverseLatestImport} disabled={busy}>
+              Reverse the latest import
+            </button>
+            {' '}
+            This removes only that import. Rearranged dates, cancellations, confirmed completions, manual block links, other schedules, and inspection records are kept.
+          </p>
+        ) : null}
+      </section>
+
+      <section style={card}>
+        <h2 style={{ marginTop: 0, fontSize: '1.1rem' }}>Quarter</h2>
+        <label>
+          Financial year starting April{' '}
+          <input value={fy} onChange={(event) => setFy(event.target.value)} style={{ width: 80 }} />
+        </label>
+        <label style={{ marginLeft: 12 }}>
+          Quarter{' '}
+          <select value={quarter} onChange={(event) => setQuarter(event.target.value)}>
+            <option value="1">Q1 Apr–Jun</option>
+            <option value="2">Q2 Jul–Sep</option>
+            <option value="3">Q3 Oct–Dec</option>
+            <option value="4">Q4 Jan–Mar</option>
+          </select>
+        </label>
+        <button type="button" style={{ marginLeft: 12 }} onClick={() => loadReport(fy, quarter)}>Show quarter</button>
+        {figures ? <Figures figures={figures} /> : null}
+      </section>
+
+      <section style={card}>
+        <h2 style={{ marginTop: 0, fontSize: '1.1rem' }}>Locations that need a block</h2>
+        <p>These scheduled addresses were not linked automatically. Choose the catalogue block. The link is stored on the schedule only, and a later import keeps it.</p>
+        {(report?.unmatchedLocations || []).length === 0 ? <p>No unmatched addresses in the saved schedule.</p> : (
+          <>
+            <label style={{ display: 'block', marginBottom: 8 }}>
+              Find a block
+              <input value={linkQuery} onChange={(event) => setLinkQuery(event.target.value)} style={{ display: 'block', width: '100%', marginTop: 4 }} />
+            </label>
+            <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+              <thead>
+                <tr>
+                  {['Walkabout', 'Address', 'Why it is unmatched', 'Block', ''].map((heading) => (
+                    <th key={heading} style={{ textAlign: 'left', borderBottom: '1px solid #e5e7eb', padding: 6 }}>{heading}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {report.unmatchedLocations.map((location) => (
+                  <tr key={location.id}>
+                    <td style={{ padding: 6 }}>{location.walkaboutCode}<br />{location.scheduledDate}</td>
+                    <td style={{ padding: 6 }}>{location.address}<br />{location.postcode}</td>
+                    <td style={{ padding: 6 }}>{location.method}</td>
+                    <td style={{ padding: 6 }}>
+                      <select
+                        value={linkChoice[location.id] || ''}
+                        onChange={(event) => setLinkChoice((current) => ({ ...current, [location.id]: event.target.value }))}
+                      >
+                        <option value="">Choose a block</option>
+                        {blockOptions(report.blocks, linkQuery).map((block) => (
+                          <option key={block.id} value={block.id}>{block.name} ({block.postcode})</option>
+                        ))}
+                      </select>
+                    </td>
+                    <td style={{ padding: 6, whiteSpace: 'nowrap' }}>
+                      <button type="button" onClick={() => linkBlock(location.id, false)}>Link this date</button>
+                      <button type="button" onClick={() => linkBlock(location.id, true)} style={{ marginLeft: 6 }}>Link every unmatched date</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </>
+        )}
+      </section>
+
+      <section style={card}>
+        <h2 style={{ marginTop: 0, fontSize: '1.1rem' }}>Matches that need confirmation</h2>
+        <p>An uncertain match does not count as completed until you confirm it. A future visit is not overdue.</p>
+        {(report?.review || []).length === 0 ? <p>No uncertain matches in the saved schedule.</p> : (
+          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+            <thead>
+              <tr>
+                {['Walkabout', 'Address', 'Inspection', 'Why it is uncertain', ''].map((heading) => (
+                  <th key={heading} style={{ textAlign: 'left', borderBottom: '1px solid #e5e7eb', padding: 6 }}>{heading}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {report.review.map((match) => (
+                <tr key={match.id}>
+                  <td style={{ padding: 6 }}>{match.walkaboutCode}<br />{match.scheduledDate}</td>
+                  <td style={{ padding: 6 }}>{match.address}</td>
+                  <td style={{ padding: 6 }}>{match.inspectionId}</td>
+                  <td style={{ padding: 6 }}>{match.reason} {match.officerNote}</td>
+                  <td style={{ padding: 6, whiteSpace: 'nowrap' }}>
+                    <button type="button" onClick={() => review(match.id, 'confirm')}>Confirm</button>
+                    <button type="button" onClick={() => review(match.id, 'reject')} style={{ marginLeft: 6 }}>Reject</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+
+      <section style={card}>
+        <h2 style={{ marginTop: 0, fontSize: '1.1rem' }}>Completed outside the app</h2>
+        <p>Record a historical walkabout that was not submitted in this app. Evidence is required and the previous note is kept if you update it.</p>
+        <form onSubmit={saveExternal}>
+          <label style={{ display: 'block', marginBottom: 8 }}>
+            Location
+            <select
+              value={external.locationId}
+              onChange={(event) => setExternal((current) => ({ ...current, locationId: event.target.value }))}
+              style={{ display: 'block', width: '100%', marginTop: 4 }}
+              required
+            >
+              <option value="">Choose a scheduled block</option>
+              {(report?.incompleteLocations || []).map((location) => (
+                <option key={location.id} value={location.id}>
+                  {location.walkaboutCode} · {location.scheduledDate} · {location.address}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label style={{ display: 'block', marginBottom: 8 }}>
+            Date completed
+            <input type="date" value={external.completedOn} onChange={(event) => setExternal((current) => ({ ...current, completedOn: event.target.value }))} required />
+          </label>
+          <label style={{ display: 'block', marginBottom: 8 }}>
+            Evidence
+            <textarea value={external.evidenceNote} onChange={(event) => setExternal((current) => ({ ...current, evidenceNote: event.target.value }))} required rows={3} style={{ width: '100%' }} />
+          </label>
+          <label style={{ display: 'block', marginBottom: 8 }}>
+            Reference, such as a file name or link
+            <input value={external.evidenceReference} onChange={(event) => setExternal((current) => ({ ...current, evidenceReference: event.target.value }))} style={{ width: '100%' }} />
+          </label>
+          <button type="submit">Save outside-the-app completion</button>
+        </form>
+      </section>
+    </main>
+  )
+}
+
+function blockOptions(blocks, query) {
+  const needle = query.trim().toLowerCase()
+  const list = blocks || []
+  if (!needle) return list.slice(0, 30)
+  return list.filter((block) => `${block.name} ${block.postcode}`.toLowerCase().includes(needle)).slice(0, 30)
+}
+
+function Figures({ figures }) {
+  const items = [
+    ['Scheduled', figures.scheduled],
+    ['Completed', figures.completed],
+    ['Partially completed', figures.partiallyCompleted],
+    ['Not yet due', figures.notYetDue],
+    ['Due today', figures.dueToday],
+    ['Overdue', figures.overdue],
+    ['Cancelled', figures.cancelled],
+    ['Rescheduled', figures.rescheduled],
+  ]
+  return (
+    <div>
+      <p>{figures.range?.label}. Figures use the current scheduled date. A visit due after today is not overdue. Rescheduled visits stay in their original quarter as rescheduled, and in the new quarter on the new date. The original date is kept.</p>
+      <ul>
+        {items.map(([label, value]) => <li key={label}><strong>{label}:</strong> {value}</li>)}
+      </ul>
+    </div>
+  )
+}
+
+function Preview({ preview }) {
+  const findings = preview.findings || {}
+  return (
+    <div style={{ marginTop: 12 }}>
+      <p>
+        {preview.kind === 'standard_template' ? 'Standard template' : 'Legacy 2026/27 workbook'}.
+        {' '}Visits {preview.counts?.visits}, new {preview.counts?.visitsToCreate}, updated {preview.counts?.visitsToUpdate}.
+        {' '}Locations new {preview.counts?.locationsToCreate}. Vacant-officer visits {preview.counts?.vacantVisits}.
+        {' '}Tables {preview.tablesReady ? 'are ready' : 'are not in the database yet, so this is a preview only'}.
+      </p>
+      <p>Unmatched or conflicting addresses: {(findings.unmatchedAddresses || []).length}. Visits where the two meeting-point columns differ: {(findings.meetingPointVariants || []).length}. Same officer and day kept as separate visits: {(findings.sameDaySeparateVisits || []).length}. Duplicate rows: {(findings.duplicates || []).length}.</p>
+      <p>Inspection matches that would be confirmed automatically: {preview.proposals?.confirmed}. Uncertain matches that need confirmation: {preview.proposals?.needsConfirmation}.</p>
+    </div>
+  )
+}
