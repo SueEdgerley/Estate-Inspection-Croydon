@@ -576,7 +576,7 @@ export default function AnalyticsPage() {
         <div className="analytics-print-root" style={{ maxWidth: '56rem', margin: '0 auto', padding: '0 1rem 2.5rem' }}>
           <div className="analytics-print-only" style={{ borderBottom: '1px solid #e5e7eb', paddingBottom: '0.75rem' }}>
             <h1 style={{ margin: 0, fontSize: '1.35rem', fontWeight: 700, color: '#111827' }}>
-              Estate inspection analytics (manager summary)
+              {tab === 'walkabout' ? 'Walkabout report' : 'Estate inspection analytics (manager summary)'}
             </h1>
             <p style={{ margin: '0.35rem 0 0', fontSize: '0.85rem', color: '#6b7280' }}>
               Printed {new Date().toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}
