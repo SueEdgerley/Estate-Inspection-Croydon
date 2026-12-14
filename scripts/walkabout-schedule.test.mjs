@@ -21,10 +21,13 @@ import { parseLooseDate } from '../lib/walkabout-schedule/normalise.js'
 import {
   buildExternalCompletion,
   cancelVisit,
+  confirmProposedMatch,
   linkLocationBlock,
   rearrangeVisit,
   reviseExternalCompletion,
 } from '../lib/walkabout-schedule/decisions.js'
+import { competingMatchIds, confirmSelectionMessage } from '../lib/walkabout-schedule/review-matches.js'
+import { storedColumnValue } from '../lib/walkabout-schedule/column-values.js'
 import { buildStandardTemplateBuffer, readScheduleWorkbook } from '../lib/walkabout-schedule/workbook.js'
 import { buildWebsiteExportRows } from '../lib/walkabout-schedule/website-export.js'
 import { WEBSITE_COLUMNS } from '../lib/walkabout-schedule/constants.js'
@@ -271,6 +274,98 @@ describe('inspection matching and overdue rules', () => {
       }],
     })
     assert.equal(proposals.filter((item) => item.reviewState === 'confirmed').length, 1)
+  })
+
+  it('flags a different housing officer or a nearby date for review, then allows confirm', () => {
+    const namedVisit = { ...visit, housingOfficerName: 'Tina Chipchase' }
+    const differentOfficer = proposeInspectionMatches({
+      locations: [location],
+      visits: [namedVisit],
+      inspections: [{
+        id: 'ins_other_officer',
+        status: 'submitted',
+        submitted_at: '2026-11-01T15:00:00.000Z',
+        template_id: 'tpl_estate_walkabout_v1',
+        block_id: 'blk_abbey',
+        inspector_name: 'Sam O Dongo',
+      }],
+    })
+    assert.equal(differentOfficer.length, 1)
+    assert.equal(differentOfficer[0].reviewState, 'proposed')
+    assert.equal(differentOfficer[0].dateDeltaDays, 0)
+    assert.match(differentOfficer[0].officerNote, /differs from the scheduled housing officer/i)
+    assert.match(differentOfficer[0].reason, /same walkabout/i)
+
+    const sameOfficer = proposeInspectionMatches({
+      locations: [location],
+      visits: [namedVisit],
+      inspections: [{
+        id: 'ins_same_officer',
+        status: 'submitted',
+        submitted_at: '2026-11-01T15:00:00.000Z',
+        template_id: 'tpl_estate_walkabout_v1',
+        block_id: 'blk_abbey',
+        inspector_name: 'Tina Chipchase',
+      }],
+    })
+    assert.equal(sameOfficer[0].reviewState, 'confirmed')
+    assert.equal(sameOfficer[0].officerNote, '')
+
+    const nearby = proposeInspectionMatches({
+      locations: [location],
+      visits: [namedVisit],
+      inspections: [{
+        id: 'ins_nearby',
+        status: 'submitted',
+        submitted_at: '2026-11-08T15:00:00.000Z',
+        template_id: 'tpl_estate_walkabout_v1',
+        block_id: 'blk_abbey',
+        inspector_name: 'Tina Chipchase',
+      }],
+    })
+    assert.equal(nearby[0].reviewState, 'proposed')
+    assert.notEqual(nearby[0].dateDeltaDays, 0)
+    assert.match(nearby[0].reason, /21 days/i)
+
+    const proposed = {
+      id: 'wsm_officer',
+      locationId: 'wsl_1',
+      matchKind: 'inspection',
+      reviewState: 'proposed',
+      inspectionId: 'ins_other_officer',
+      dateDeltaDays: 0,
+      completedOn: '',
+      auditLog: [{ action: 'proposed', reason: differentOfficer[0].reason, officerNote: differentOfficer[0].officerNote }],
+    }
+    const confirmed = confirmProposedMatch(proposed, [proposed], { by: 'admin@example.com', now: '2026-12-14T12:00:00.000Z' })
+    assert.equal(confirmed.match.reviewState, 'confirmed')
+    assert.equal(confirmed.match.reviewedBy, 'admin@example.com')
+    assert.equal(confirmed.match.auditLog.at(-1).action, 'confirmed')
+    assert.equal(storedColumnValue('completed_on', confirmed.match.completedOn), null)
+    assert.equal(storedColumnValue('reviewed_at', confirmed.match.reviewedAt), '2026-12-14T12:00:00.000Z')
+  })
+
+  it('keeps competing inspection matches out of a bulk confirm', () => {
+    const matches = [
+      { id: 'officer', locationId: 'wsl_1', inspectionId: 'ins_1', reviewState: 'proposed', matchKind: 'inspection' },
+      { id: 'nearby', locationId: 'wsl_2', inspectionId: 'ins_2', reviewState: 'proposed', matchKind: 'inspection' },
+      { id: 'choice_a', locationId: 'wsl_3', inspectionId: 'ins_3', reviewState: 'proposed', matchKind: 'inspection' },
+      { id: 'choice_b', locationId: 'wsl_3', inspectionId: 'ins_4', reviewState: 'proposed', matchKind: 'inspection' },
+      { id: 'shared_a', locationId: 'wsl_4', inspectionId: 'ins_5', reviewState: 'proposed', matchKind: 'inspection' },
+      { id: 'shared_b', locationId: 'wsl_5', inspectionId: 'ins_5', reviewState: 'proposed', matchKind: 'inspection' },
+    ]
+    const competing = competingMatchIds(matches)
+    assert.equal(competing.has('officer'), false)
+    assert.equal(competing.has('nearby'), false)
+    assert.equal(competing.has('choice_a'), true)
+    assert.equal(competing.has('choice_b'), true)
+    assert.equal(competing.has('shared_a'), true)
+    assert.equal(competing.has('shared_b'), true)
+    assert.equal(confirmSelectionMessage({
+      confirmedCount: 2,
+      skipped: [{ id: 'choice_a', reason: 'competing' }, { id: 'choice_b', reason: 'competing' }],
+      failed: [{ id: 'nearby', error: 'This scheduled block already has a confirmed walkabout.' }],
+    }), 'Confirmed 2 matches. 2 rows have another possible inspection and were left for individual review. 1 match was not saved. This scheduled block already has a confirmed walkabout.')
   })
 })
 

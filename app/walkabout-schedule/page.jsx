@@ -38,6 +38,10 @@ export default function WalkaboutSchedulePage() {
   const [splitBlockIds, setSplitBlockIds] = useState([])
   const [splitSameAddress, setSplitSameAddress] = useState(true)
   const [splitPreview, setSplitPreview] = useState(null)
+  const [selectedMatches, setSelectedMatches] = useState([])
+  const [matchNotice, setMatchNotice] = useState('')
+  const [matchNoticeError, setMatchNoticeError] = useState(false)
+  const [matchNoticeId, setMatchNoticeId] = useState('')
 
   const loadReport = useCallback(async (year, quarterNumber) => {
     setError('')
@@ -123,8 +127,17 @@ export default function WalkaboutSchedulePage() {
     await loadReport(fy, quarter)
   }
 
+  function showMatchNotice(text, isError, id = '') {
+    setMatchNotice(text)
+    setMatchNoticeError(isError)
+    setMatchNoticeId(id)
+    if (isError) setError(text)
+  }
+
   async function review(id, action) {
     setError('')
+    setMatchNotice('')
+    setBusy(true)
     const response = await fetch(`/api/walkabout-schedule/matches/${id}`, {
       method: 'POST',
       credentials: 'include',
@@ -132,11 +145,40 @@ export default function WalkaboutSchedulePage() {
       body: JSON.stringify({ action }),
     })
     const body = await response.json().catch(() => ({}))
+    setBusy(false)
     if (!response.ok) {
-      setError(body.error || 'The match was not updated.')
+      showMatchNotice(body.error || 'The match was not saved.', true, id)
       return
     }
     await loadReport(fy, quarter)
+    setSelectedMatches((current) => current.filter((item) => item !== id))
+    showMatchNotice(action === 'confirm' ? 'Match confirmed.' : 'Match rejected.', false, id)
+  }
+
+  async function confirmSelected() {
+    const ids = selectedMatches.filter((id) => (report?.review || []).some((match) => match.id === id && !match.competing))
+    if (!ids.length) {
+      showMatchNotice('Select reviewed matches that do not have another possible inspection.', true)
+      return
+    }
+    setError('')
+    setMatchNotice('')
+    setBusy(true)
+    const response = await fetch('/api/walkabout-schedule/matches/bulk', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids }),
+    })
+    const body = await response.json().catch(() => ({}))
+    setBusy(false)
+    if (!response.ok) {
+      showMatchNotice(body.error || 'The selected matches were not saved.', true)
+      return
+    }
+    await loadReport(fy, quarter)
+    setSelectedMatches([])
+    showMatchNotice(body.message || 'The selected matches were reviewed.', Boolean(body.failed?.length) || !body.confirmedCount)
   }
 
   function clearSplitPreview() {
@@ -461,31 +503,84 @@ export default function WalkaboutSchedulePage() {
 
       <section style={card}>
         <h2 style={{ marginTop: 0, fontSize: '1.1rem' }}>Matches that need confirmation</h2>
-        <p>An uncertain match does not count as completed until you confirm it. A future visit is not overdue.</p>
+        <p>
+          An uncertain match does not count as completed until you confirm it. A different housing officer, or a completion within 21 days of the scheduled date, stays here until you confirm it is the same walkabout.
+          Rows with more than one possible inspection are left out of Confirm selected.
+        </p>
+        {matchNotice ? (
+          <p style={{ color: matchNoticeError ? '#991b1b' : '#14532d', fontWeight: 600 }}>{matchNotice}</p>
+        ) : null}
         {(report?.review || []).length === 0 ? <p>No uncertain matches in the saved schedule.</p> : (
-          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-            <thead>
-              <tr>
-                {['Walkabout', 'Address', 'Inspection', 'Why it is uncertain', ''].map((heading) => (
-                  <th key={heading} style={{ textAlign: 'left', borderBottom: '1px solid #e5e7eb', padding: 6 }}>{heading}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {report.review.map((match) => (
-                <tr key={match.id}>
-                  <td style={{ padding: 6 }}>{match.walkaboutCode}<br />{match.scheduledDate}</td>
-                  <td style={{ padding: 6 }}>{match.address}</td>
-                  <td style={{ padding: 6 }}>{match.inspectionId}</td>
-                  <td style={{ padding: 6 }}>{match.reason} {match.officerNote}</td>
-                  <td style={{ padding: 6, whiteSpace: 'nowrap' }}>
-                    <button type="button" onClick={() => review(match.id, 'confirm')}>Confirm</button>
-                    <button type="button" onClick={() => review(match.id, 'reject')} style={{ marginLeft: 6 }}>Reject</button>
-                  </td>
+          <>
+            <p>
+              <button
+                type="button"
+                onClick={confirmSelected}
+                disabled={busy || !selectedMatches.some((id) => report.review.some((match) => match.id === id && !match.competing))}
+              >
+                Confirm selected
+              </button>
+            </p>
+            <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+              <thead>
+                <tr>
+                  <th style={{ textAlign: 'left', borderBottom: '1px solid #e5e7eb', padding: 6 }}>
+                    <input
+                      type="checkbox"
+                      aria-label="Select matches that can be confirmed together"
+                      checked={report.review.some((match) => !match.competing) && report.review.filter((match) => !match.competing).every((match) => selectedMatches.includes(match.id))}
+                      onChange={(event) => {
+                        const eligible = report.review.filter((match) => !match.competing).map((match) => match.id)
+                        setSelectedMatches(event.target.checked ? eligible : [])
+                      }}
+                    />
+                  </th>
+                  {['Walkabout', 'Address', 'Inspection', 'Why it is uncertain', ''].map((heading) => (
+                    <th key={heading} style={{ textAlign: 'left', borderBottom: '1px solid #e5e7eb', padding: 6 }}>{heading}</th>
+                  ))}
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {report.review.map((match) => (
+                  <tr key={match.id}>
+                    <td style={{ padding: 6 }}>
+                      {match.competing ? (
+                        <span style={{ color: '#374151' }}>Review on its own</span>
+                      ) : (
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${match.walkaboutCode || 'match'} ${match.address || ''}`}
+                          checked={selectedMatches.includes(match.id)}
+                          onChange={() => {
+                            setSelectedMatches((current) => (
+                              current.includes(match.id)
+                                ? current.filter((item) => item !== match.id)
+                                : [...current, match.id]
+                            ))
+                          }}
+                        />
+                      )}
+                    </td>
+                    <td style={{ padding: 6 }}>{match.walkaboutCode}<br />{match.scheduledDate}</td>
+                    <td style={{ padding: 6 }}>{match.address}</td>
+                    <td style={{ padding: 6 }}>{match.inspectionId}</td>
+                    <td style={{ padding: 6 }}>{match.reason} {match.officerNote}</td>
+                    <td style={{ padding: 6 }}>
+                      <div style={{ whiteSpace: 'nowrap' }}>
+                        <button type="button" onClick={() => review(match.id, 'confirm')} disabled={busy}>Confirm</button>
+                        <button type="button" onClick={() => review(match.id, 'reject')} disabled={busy} style={{ marginLeft: 6 }}>Reject</button>
+                      </div>
+                      {matchNoticeId === match.id && matchNotice ? (
+                        <div style={{ color: matchNoticeError ? '#991b1b' : '#14532d', fontWeight: 600, marginTop: 6, maxWidth: 280 }}>
+                          {matchNotice}
+                        </div>
+                      ) : null}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </>
         )}
       </section>
 
