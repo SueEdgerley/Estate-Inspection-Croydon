@@ -504,6 +504,11 @@ export default function InspectionDetail() {
           <h2 style={{ margin: 0, fontSize: '1.25rem', fontWeight: '600' }}>
             Actions
           </h2>
+          {id ? (
+            <Link href={`/repairs-inspector?inspection=${encodeURIComponent(id)}`} style={{ color: '#1d4ed8', fontWeight: 650 }}>
+              View repair updates
+            </Link>
+          ) : null}
           {id && isEsmInspection ? (
             <Link
               href={`/actions?inspection_id=${encodeURIComponent(id)}`}

@@ -96,7 +96,8 @@ export default function AppLayout({ children }) {
       pathname.startsWith('/caretaker/my-inspections') ||
       pathname.startsWith('/caretaker/inspections') ||
       pathname.startsWith('/guides') ||
-      pathname.startsWith('/inspections/new')
+      pathname.startsWith('/inspections/new') ||
+      pathname === '/repairs-inspector'
     if (!allowed) router.replace('/templates')
   }, [isSignedIn, pathname, roleUi, router])
 

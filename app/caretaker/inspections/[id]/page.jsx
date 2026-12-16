@@ -227,7 +227,12 @@ export default function CaretakerInspectionReportPage() {
           boxShadow: '0 1px 2px rgba(0,0,0,0.04)',
         }}
       >
-        <h2 style={{ margin: '0 0 0.75rem', fontSize: '1.0625rem', fontWeight: 600 }}>Actions</h2>
+        <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'center' }}>
+          <h2 style={{ margin: '0 0 0.75rem', fontSize: '1.0625rem', fontWeight: 600 }}>Actions</h2>
+          <Link href={`/repairs-inspector?inspection=${encodeURIComponent(id)}`} style={{ color: '#1d4ed8', fontWeight: 650 }}>
+            View repair updates
+          </Link>
+        </div>
         {actionsLoading ? (
           <p style={{ color: '#6b7280', fontSize: '0.875rem', margin: 0 }}>Loading actions…</p>
         ) : actionsError ? (
