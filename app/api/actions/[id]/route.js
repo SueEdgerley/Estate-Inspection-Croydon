@@ -16,6 +16,7 @@ import {
   ownRecordActionForbidden,
 } from '@/lib/own-record-access'
 import { actionInRepairsQueue, repairsProgressRejection } from '@/lib/repairs-contact-rules'
+import { caretakerRepairProgressRejection } from '@/lib/repairs-updates-access'
 import {
   listRepairsProgress,
   recordRepairsProgress,
@@ -223,6 +224,10 @@ export async function PUT(request, { params }) {
     if (forbidden) return forbidden
 
     const data = await request.json()
+    if (viewer.roleCtx?.normalized === 'caretaker') {
+      const rejection = caretakerRepairProgressRejection(data)
+      if (rejection) return NextResponse.json({ error: rejection }, { status: 403 })
+    }
     if (viewer.repairsContact) {
       const rejection = repairsProgressRejection(data)
       if (rejection) return NextResponse.json({ error: rejection }, { status: 403 })

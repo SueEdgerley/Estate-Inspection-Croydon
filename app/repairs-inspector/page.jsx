@@ -11,11 +11,39 @@ const STATUS_OPTIONS = [
   { value: 'closed', label: 'Closed' },
 ]
 
+const STATUS_FILTERS = [
+  { value: 'active', label: 'Active' },
+  { value: 'open', label: 'Open' },
+  { value: 'in_progress', label: 'In Progress' },
+  { value: 'completed', label: 'Completed' },
+  { value: 'closed', label: 'Closed' },
+  { value: 'all', label: 'All' },
+]
+
 function formatDate(value) {
   if (!value) return ''
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return ''
-  return date.toLocaleDateString('en-GB')
+  return date.toLocaleDateString('en-GB', { timeZone: 'Europe/London' })
+}
+
+function formatUpdated(value) {
+  if (!value) return 'Not recorded'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return 'Not recorded'
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Europe/London',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(date)
+}
+
+function statusLabel(value) {
+  const status = normalizeStatus(value)
+  return STATUS_OPTIONS.find((option) => option.value === status)?.label || 'Open'
 }
 
 function formatRaisedDate(value) {
@@ -79,11 +107,22 @@ function actionLabel(action) {
 export default function RepairsInspectorFormPage() {
   const [actions, setActions] = useState([])
   const [requestedActionId, setRequestedActionId] = useState('')
+  const [inspectionId, setInspectionId] = useState('')
   const [selectedId, setSelectedId] = useState('')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [loadError, setLoadError] = useState('')
   const [message, setMessage] = useState('')
+  const [statusFilter, setStatusFilter] = useState('active')
+  const [searchInput, setSearchInput] = useState('')
+  const [submittedSearch, setSubmittedSearch] = useState('')
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(25)
+  const [total, setTotal] = useState(0)
+  const [inProgressTotal, setInProgressTotal] = useState(0)
+  const [canUpdate, setCanUpdate] = useState(false)
+  const [reader, setReader] = useState(null)
+  const [blocked, setBlocked] = useState(false)
   const [form, setForm] = useState({
     estate_block: '',
     location: '',
@@ -100,17 +139,54 @@ export default function RepairsInspectorFormPage() {
     [actions, selectedId]
   )
 
-  async function loadActions() {
+  async function loadActions(next = {}) {
+    const current = {
+      status: statusFilter,
+      q: submittedSearch,
+      page,
+      inspection: inspectionId,
+      action: requestedActionId,
+      ...next,
+    }
+    const params = new URLSearchParams()
+    if (current.status) params.set('status', current.status)
+    if (current.q) params.set('q', current.q)
+    if (current.page) params.set('page', String(current.page))
+    if (current.inspection) params.set('inspection', current.inspection)
+    if (current.action) params.set('action', current.action)
     setLoading(true)
     setLoadError('')
     try {
-      const res = await fetch('/api/repairs-inspector/actions', {
+      const res = await fetch(`/api/repairs-inspector/actions?${params.toString()}`, {
         credentials: 'include',
         cache: 'no-store',
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error || data.details || 'Failed to load repair actions')
-      setActions(Array.isArray(data) ? data : [])
+      if (Array.isArray(data)) {
+        setActions(data)
+        setTotal(data.length)
+        setPage(1)
+        setPageSize(data.length || 25)
+        setInProgressTotal(data.filter((action) => normalizeStatus(action.status) === 'in_progress').length)
+        setCanUpdate(true)
+        setReader(null)
+        setBlocked(false)
+        return
+      }
+      const rows = Array.isArray(data.actions) ? data.actions : []
+      const selected = data.selected && data.selected.id ? data.selected : null
+      const merged = selected && !rows.some((action) => action.id === selected.id) ? [selected, ...rows] : rows
+      setActions(merged)
+      setTotal(Number(data.total || 0))
+      setPage(Number(data.page || 1))
+      setPageSize(Number(data.pageSize || 25))
+      setInProgressTotal(Number(data.inProgressTotal || 0))
+      setCanUpdate(data.canUpdate !== false)
+      setReader(data.reader || null)
+      setBlocked(data.blocked === true)
+      if (data.blocked) setSelectedId('')
+      else if (selected) setSelectedId(selected.id)
     } catch (error) {
       setActions([])
       setLoadError(error?.message || 'Failed to load repair actions')
@@ -120,16 +196,22 @@ export default function RepairsInspectorFormPage() {
   }
 
   useEffect(() => {
-    setRequestedActionId(new URLSearchParams(window.location.search).get('action') || '')
-    loadActions()
+    const query = new URLSearchParams(window.location.search)
+    const action = query.get('action') || ''
+    const inspection = query.get('inspection') || ''
+    setRequestedActionId(action)
+    setInspectionId(inspection)
+    loadActions({ action, inspection, page: 1, status: 'active', q: '' })
+    // The first view uses the URL. Later filters call loadActions directly.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   useEffect(() => {
-    if (!requestedActionId || actions.length === 0) return
+    if (blocked || !requestedActionId || actions.length === 0) return
     if (actions.some((action) => action.id === requestedActionId)) {
       setSelectedId(requestedActionId)
     }
-  }, [actions, requestedActionId])
+  }, [actions, requestedActionId, blocked])
 
   useEffect(() => {
     if (!selectedAction) return
@@ -198,25 +280,151 @@ export default function RepairsInspectorFormPage() {
   return (
     <div style={{ maxWidth: 980 }}>
       <div style={{ marginBottom: '1.5rem' }}>
-        <div>
-          <Link href="/actions" style={{ color: '#1d4ed8', textDecoration: 'none', fontSize: '0.875rem' }}>
-            Back to actions
-          </Link>
-        </div>
-        <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', marginTop: '0.75rem' }}>
-          <Link href="/repairs-inspector" style={activeChoiceStyle}>
-            Update Existing Repair
-          </Link>
-        </div>
+        {canUpdate ? (
+          <div>
+            <Link href="/actions" style={{ color: '#1d4ed8', textDecoration: 'none', fontSize: '0.875rem' }}>
+              Back to actions
+            </Link>
+          </div>
+        ) : null}
+        {canUpdate ? (
+          <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', marginTop: '0.75rem' }}>
+            <Link href="/repairs-inspector" style={activeChoiceStyle}>
+              Update Existing Repair
+            </Link>
+          </div>
+        ) : null}
         <h1 style={{ margin: '0.75rem 0 0', fontSize: '2rem', color: '#111827' }}>
           Repairs Inspector Updates
         </h1>
         <p style={{ margin: '0.5rem 0 0', color: '#64748b' }}>
-          Update existing repair actions with job details for resident repairs posters.
+          {canUpdate
+            ? 'Update existing repair actions with job details for resident repairs posters.'
+            : 'You can read the status and progress notes. The Repairs team updates them.'}
         </p>
       </div>
 
-      <form onSubmit={submit} style={{ display: 'grid', gap: '1rem' }}>
+      <section style={{ ...cardStyle, marginBottom: '1rem' }} aria-live="polite">
+        <p style={{ margin: 0, fontSize: '1.35rem', fontWeight: 700, color: '#111827' }}>
+          In progress: {loading ? '…' : inProgressTotal}
+        </p>
+        <p style={{ margin: '0.35rem 0 0', color: '#4b5563' }}>
+          This total is every in-progress repair you can open, including repairs on later pages.
+          Search and the status tabs do not change it.
+        </p>
+        {reader === 'caretaker' ? (
+          <p style={{ margin: '0.35rem 0 0', color: '#4b5563' }}>
+            Showing repairs you raised yourself. Repairs raised by another caretaker are excluded, including at the same block.
+          </p>
+        ) : null}
+        {reader === 'housing_officer' ? (
+          <p style={{ margin: '0.35rem 0 0', color: '#4b5563' }}>
+            Showing repairs from inspections you submitted.
+          </p>
+        ) : null}
+      </section>
+
+      <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '1rem' }}>
+        {STATUS_FILTERS.map((option) => {
+          const active = statusFilter === option.value
+          return (
+            <button
+              key={option.value}
+              type="button"
+              onClick={() => {
+                setStatusFilter(option.value)
+                setPage(1)
+                loadActions({ status: option.value, page: 1 })
+              }}
+              style={{
+                padding: '0.45rem 0.75rem',
+                borderRadius: '999px',
+                border: active ? '1px solid #1d4ed8' : '1px solid #d1d5db',
+                background: active ? '#1d4ed8' : '#fff',
+                color: active ? '#fff' : '#1f2937',
+                fontWeight: 650,
+                cursor: 'pointer',
+              }}
+            >
+              {option.label}
+            </button>
+          )
+        })}
+      </div>
+
+      <form
+        onSubmit={(event) => {
+          event.preventDefault()
+          setSubmittedSearch(searchInput)
+          setPage(1)
+          loadActions({ q: searchInput, page: 1 })
+        }}
+        style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '1rem' }}
+      >
+        <label style={{ flex: '1 1 16rem' }}>
+          <span style={labelStyle}>Search</span>
+          <input
+            type="search"
+            value={searchInput}
+            onChange={(event) => setSearchInput(event.target.value)}
+            placeholder="Reference, location or description"
+            style={inputStyle}
+          />
+        </label>
+        <button type="submit" style={{ alignSelf: 'end', padding: '0.75rem 1rem' }}>Search</button>
+      </form>
+
+      {blocked ? (
+        <p style={{ ...cardStyle, color: '#991b1b' }}>
+          {reader === 'housing_officer'
+            ? 'You cannot view this repair. Housing officers only see repairs linked to their own inspections.'
+            : reader === 'caretaker'
+              ? 'You cannot view this repair. Caretakers only see repairs they personally raised during their own inspections.'
+              : 'You cannot view this repair.'}
+        </p>
+      ) : null}
+
+      <p style={{ marginTop: 0, color: '#4b5563' }}>
+        {loading ? 'Loading…' : `Showing ${total === 0 ? 0 : (page - 1) * pageSize + 1}–${Math.min(total, page * pageSize)} of ${total}`}
+      </p>
+
+      {!canUpdate ? (
+        <div style={{ display: 'grid', gap: '0.75rem' }}>
+          {actions.map((action) => {
+            const open = selectedId === action.id
+            return (
+              <section key={action.id} style={cardStyle}>
+                <button
+                  type="button"
+                  onClick={() => setSelectedId(open ? '' : action.id)}
+                  style={{ background: 'none', border: 0, padding: 0, textAlign: 'left', cursor: 'pointer', width: '100%' }}
+                >
+                  <strong>{actionLabel(action)}</strong>
+                  <div style={{ color: '#374151', marginTop: 4 }}>{statusLabel(action.status)}</div>
+                </button>
+                {open ? (
+                  <div style={{ marginTop: '0.75rem', display: 'grid', gap: '0.35rem' }}>
+                    <div><strong>Status:</strong> {statusLabel(action.status)}</div>
+                    <div><strong>Latest progress note:</strong> {action.repair_notes || 'No progress note yet.'}</div>
+                    <div><strong>Last updated:</strong> {formatUpdated(action.repair_updated_at || action.updated_at)}</div>
+                  </div>
+                ) : null}
+              </section>
+            )
+          })}
+          {!loading && actions.length === 0 ? <p style={{ color: '#64748b' }}>No repair actions available.</p> : null}
+          {loadError ? <p style={{ color: '#b91c1c', margin: 0 }}>{loadError}</p> : null}
+        </div>
+      ) : null}
+
+      {total > pageSize ? (
+        <div style={{ display: 'flex', gap: '0.5rem', margin: '0.75rem 0 1rem' }}>
+          <button type="button" disabled={page <= 1 || loading} onClick={() => loadActions({ page: page - 1 })}>Previous</button>
+          <button type="button" disabled={page * pageSize >= total || loading} onClick={() => { setPage(page + 1); loadActions({ page: page + 1 }) }}>Next</button>
+        </div>
+      ) : null}
+
+      {canUpdate ? <form onSubmit={submit} style={{ display: 'grid', gap: '1rem' }}>
         <section style={cardStyle}>
           <label htmlFor="action-select" style={labelStyle}>Select action/issue</label>
           <select
@@ -361,7 +569,7 @@ export default function RepairsInspectorFormPage() {
             {saving ? 'Saving...' : 'Update repair action'}
           </button>
         </div>
-      </form>
+      </form> : null}
     </div>
   )
 }
