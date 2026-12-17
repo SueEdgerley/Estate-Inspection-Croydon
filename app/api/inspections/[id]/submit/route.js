@@ -65,6 +65,7 @@ import {
   deliverCaretakerEstatesMailboxNotification,
   recoverCaretakerEstatesMailboxNotifications,
 } from '@/lib/caretaker-estates-mailbox-action'
+import { shouldCreateCaretakerSection2PhotoAction } from '@/lib/caretaker-section2-photo-action'
 import { insertActionWithOptionalColumns } from '@/lib/action-insert-columns'
 import {
   ISSUE_RECIPIENT_UNAVAILABLE_MESSAGE,
@@ -443,7 +444,16 @@ async function sendCaretakerPhotoAndYesNotifications({
       const partNo = getCaretakerQuestionPart(q, index)
       const targets = []
 
-      if (sectionNo === 2 && partNo >= 1 && partNo <= 5 && photoUrls.length > 0) {
+      if (
+        sectionNo === 2 &&
+        partNo >= 1 &&
+        partNo <= 5 &&
+        shouldCreateCaretakerSection2PhotoAction({
+          answer,
+          comment: extras.comment,
+          photoCount: photoUrls.length,
+        })
+      ) {
         targets.push({ to: CARETAKER_SECTION_2_EMAIL, routing: 'caretaker_section_2_photo' })
       }
       if (sectionNo === 2 && partNo === 6 && photoUrls.length > 0 && inspectorEmail) {

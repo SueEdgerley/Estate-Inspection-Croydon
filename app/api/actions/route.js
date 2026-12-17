@@ -23,6 +23,18 @@ import { deduplicateActionRowsById } from '@/lib/deduplicate-actions'
 import { ensureIssueNumberFields } from '@/lib/issue-number-fields'
 import { buildActionListWhere, normalizeActionListStatus } from '@/lib/action-list-filters'
 import {
+  REVIEW_ANSWER_LATERAL,
+  classifyOutstandingAction,
+  summariseOutstandingReview,
+  withReviewFields,
+} from '@/lib/outstanding-action-review'
+import {
+  groundsMaintenanceMatch,
+  matchesGroundsSource,
+  matchesServiceFilter,
+} from '@/lib/grounds-maintenance-queue'
+import { buildGroundsMaintenanceReportCsv } from '@/lib/grounds-maintenance-report'
+import {
   identityOwnsInspection,
   loadScopedOperationalIdentity,
   roleMustScopeToOwnOperationalRecords,
@@ -32,6 +44,23 @@ import { forbidRepairsContactRequest, resolveRepairsMailbox } from '@/lib/repair
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
+
+const GROUNDS_CANDIDATE_SQL = `(
+  lower(trim(COALESCE(a.category, ''))) IN (
+    'grounds', 'grounds_maintenance', 'esm_hedge_maintenance_rating',
+    'esm_photo_comment_issue', 'estate_walkabout'
+  )
+  OR left(COALESCE(a.question_id, ''), 3) = 'gm_'
+  OR left(COALESCE(a.question_id, ''), 3) = 'ew_'
+  OR COALESCE(a.title, '') ILIKE '%ground%'
+  OR COALESCE(a.section_name, '') ILIKE '%ground%'
+  OR COALESCE(a.title, '') ILIKE '%garden%'
+  OR COALESCE(a.title, '') ILIKE '%hedge%'
+  OR COALESCE(a.title, '') ILIKE '%shrub%'
+  OR COALESCE(a.title, '') ILIKE '%weed%'
+  OR COALESCE(a.title, '') ILIKE '%play area%'
+  OR COALESCE(a.section_name, '') ILIKE '%play area%'
+)`
 
 const OPTIONAL_INSPECTION_COLUMNS = [
   'form_name',
@@ -124,6 +153,8 @@ function buildActionsSelect({ where = '', limit = '', availableInspectionColumns
       i.due_date AS inspection_due_date,
       i.submitted_at AS inspection_submitted_at,
       i.created_at AS inspection_created_at,
+      answer_review.inspection_answer,
+      answer_review.inspection_notes,
       e.name AS estate_name,
       b.name AS block_name,
       COALESCE(
@@ -135,6 +166,7 @@ function buildActionsSelect({ where = '', limit = '', availableInspectionColumns
       ) AS estate_block_name
     FROM actions a
     LEFT JOIN inspections i ON i.id = a.inspection_id
+    ${REVIEW_ANSWER_LATERAL}
     LEFT JOIN template_versions tv ON tv.id = i.template_version_id
     LEFT JOIN users completed_user ON completed_user.clerk_user_id = i.inspector_id OR lower(trim(completed_user.email)) = lower(trim(i.inspector_id))
     LEFT JOIN people completed_person ON completed_person.id = completed_user.people_id OR lower(trim(completed_person.email)) = lower(trim(COALESCE(completed_user.email, i.inspector_id, '')))
@@ -313,6 +345,10 @@ export async function GET(request) {
       }
     }
     
+    const service = String(searchParams.get('service') || 'all').trim().toLowerCase()
+    const queue = String(searchParams.get('queue') || '').trim().toLowerCase()
+    const source = String(searchParams.get('source') || 'all').trim().toLowerCase()
+    const includeReview = searchParams.get('include_review') === '1'
     let result
     let totalCount = 0
     let countedFromDatabase = false
@@ -325,6 +361,57 @@ export async function GET(request) {
       ownRecord: scopeOwn ? identity : null,
       ...(repairsMailboxId !== undefined ? { repairsMailboxId } : {}),
     }
+    if (searchParams.get('format') === 'grounds_report') {
+      if (!roleMayExportActionList(roleCtx.normalized, roleCtx.clerkIsAdmin)) {
+        return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+      }
+      try {
+        const reportWhere = buildActionListWhere({
+          ...listFilter,
+          status: 'all',
+          search: '',
+          startIndex: 1,
+        })
+        const reportResult = await sql.query(
+          `SELECT a.id, a.category, a.title, a.question_id, a.section_name, a.status, a.comment,
+                  a.description, a.created_at, a.updated_at, a.repair_notes, a.repair_updated_at,
+                  a.priority, a.expected_completion_date, a.issue_number, a.inspection_id, a.location,
+                  i.template_name, i.type AS inspection_type, i.submitted_at AS inspection_submitted_at,
+                  i.created_at AS inspection_created_at, i.location_label AS inspection_location_label,
+                  e.name AS estate_name, b.name AS block_name,
+                  COALESCE(NULLIF(CONCAT_WS(' / ', e.name, b.name), ''), i.location_label, a.location) AS estate_block_name
+           FROM actions a
+           LEFT JOIN inspections i ON i.id = a.inspection_id
+           LEFT JOIN estates e ON e.id = i.estate_id
+           LEFT JOIN blocks b ON b.id = COALESCE(a.block_id, i.block_id)
+           WHERE ${reportWhere.sql}
+             AND ${GROUNDS_CANDIDATE_SQL}`,
+          reportWhere.params
+        )
+        let reportRows = filterActionsForView(reportResult.rows || [], {
+          dateFrom: searchParams.get('date_from') || '',
+          dateTo: searchParams.get('date_to') || '',
+          location: searchParams.get('location') || '',
+          person: searchParams.get('person') || '',
+        })
+        reportRows = reportRows.filter((row) => {
+          const match = groundsMaintenanceMatch(row)
+          if (source !== 'all' && match.source !== source) return false
+          return match.include || match.confidence === 'unconfident'
+        })
+        return new NextResponse(buildGroundsMaintenanceReportCsv(reportRows), {
+          headers: {
+            'Content-Type': 'text/csv; charset=utf-8',
+            'Content-Disposition': 'attachment; filename="grounds-maintenance-report.csv"',
+            'Cache-Control': 'no-store',
+          },
+        })
+      } catch (reportError) {
+        console.error('[Actions API] grounds report failed:', reportError?.message || reportError)
+        return NextResponse.json({ error: 'Could not build the Grounds Maintenance report' }, { status: 500 })
+      }
+    }
+
     try {
       await ensureRepairActionFields(sql)
       await ensureIssueNumberFields(sql)
@@ -375,7 +462,7 @@ export async function GET(request) {
       }
     }
 
-    const rows = Array.isArray(result.rows) ? result.rows : []
+    const rows = (Array.isArray(result.rows) ? result.rows : []).map(withReviewFields)
     const dedupedRows = deduplicateActionRowsById(rows)
     if (inspectionId && dedupedRows.length !== rows.length) {
       console.warn(
@@ -387,8 +474,74 @@ export async function GET(request) {
       )
     }
     if (!countedFromDatabase) totalCount = dedupedRows.length
+    const narrowed = service !== 'all' || queue === 'needs_action' || queue === 'needs_review' || source !== 'all'
+    const viewRows = narrowed
+      ? dedupedRows.filter((row) => {
+          if (!matchesServiceFilter(row, service)) return false
+          if (service === 'grounds' && !matchesGroundsSource(row, source)) return false
+          if (queue === 'needs_action' || queue === 'needs_review') {
+            return classifyOutstandingAction(row) === queue
+          }
+          return true
+        })
+      : dedupedRows
+    if (narrowed) totalCount = viewRows.length
+
+    let reviewSummary = summariseOutstandingReview([])
+    let unconfidentCount = 0
+    if (includeReview) {
+      try {
+        const reviewWhere = buildActionListWhere({
+          ...listFilter,
+          status: 'active',
+          search: '',
+          startIndex: 1,
+        })
+        const reviewResult = await sql.query(
+          `SELECT a.id, a.category, a.title, a.question_id, a.section_name, a.status, a.comment,
+                  COALESCE(i.template_name, '') AS template_name,
+                  COALESCE(i.type, '') AS inspection_type,
+                  answer_review.inspection_answer,
+                  answer_review.inspection_notes
+           FROM actions a
+           LEFT JOIN inspections i ON i.id = a.inspection_id
+           ${REVIEW_ANSWER_LATERAL}
+           WHERE ${reviewWhere.sql}`,
+          reviewWhere.params
+        )
+        const reviewRows = (reviewResult.rows || []).map(withReviewFields)
+        unconfidentCount = reviewRows.filter((row) => groundsMaintenanceMatch(row).confidence === 'unconfident').length
+        const commentSummary = summariseOutstandingReview(reviewRows)
+        const scopedRows = reviewRows.filter(
+          (row) => matchesServiceFilter(row, service) && (service !== 'grounds' || matchesGroundsSource(row, source))
+        )
+        const scopedSummary = summariseOutstandingReview(scopedRows)
+        reviewSummary = {
+          ...scopedSummary,
+          commentWork: commentSummary.commentWork,
+          commentSatisfactory: commentSummary.commentSatisfactory,
+          commentStill: commentSummary.commentStill,
+          yesWithComment: commentSummary.yesWithComment,
+        }
+      } catch (reviewError) {
+        console.warn('[Actions API] review counts failed:', reviewError?.message || reviewError)
+      }
+    }
+    const reviewHeaders = {
+      'X-Needs-Action-Count': String(reviewSummary.needsAction),
+      'X-Needs-Review-Count': String(reviewSummary.needsReview),
+      'X-Evidence-Only-Count': String(reviewSummary.evidence),
+      'X-Cleaning-Comment-Work': String(reviewSummary.commentWork),
+      'X-Cleaning-Comment-Satisfactory': String(reviewSummary.commentSatisfactory),
+      'X-Cleaning-Comment-Still-Review': String(reviewSummary.commentStill),
+      'X-Cleaning-Yes-Comment-Count': String(reviewSummary.yesWithComment),
+      'X-Grounds-Unconfident-Count': String(unconfidentCount),
+      'Access-Control-Expose-Headers':
+        'X-Total-Count, X-Action-List-Status, X-Needs-Action-Count, X-Needs-Review-Count, X-Evidence-Only-Count, X-Cleaning-Comment-Work, X-Cleaning-Comment-Satisfactory, X-Cleaning-Comment-Still-Review, X-Cleaning-Yes-Comment-Count, X-Grounds-Unconfident-Count',
+    }
+
     if (searchParams.get('format') === 'csv') {
-      const filtered = filterActionsForView(dedupedRows, {
+      const filtered = filterActionsForView(viewRows, {
         dateFrom: searchParams.get('date_from') || '',
         dateTo: searchParams.get('date_to') || '',
         location: searchParams.get('location') || '',
@@ -403,11 +556,11 @@ export async function GET(request) {
         },
       })
     }
-    return NextResponse.json(dedupedRows, {
+    return NextResponse.json(viewRows, {
       headers: {
         'X-Total-Count': String(totalCount),
         'X-Action-List-Status': status,
-        'Access-Control-Expose-Headers': 'X-Total-Count, X-Action-List-Status',
+        ...reviewHeaders,
       },
     })
   } catch (error) {

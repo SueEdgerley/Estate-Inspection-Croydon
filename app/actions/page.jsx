@@ -30,12 +30,34 @@ const LIST_STATUS_FILTERS = [
   { value: 'all', label: 'All' },
 ]
 
-function buildActionsListUrl({ inspectionId, status, q }) {
+const SERVICE_FILTERS = [
+  { value: 'all', label: 'All services' },
+  { value: 'cleaning', label: 'Cleaning' },
+  { value: 'grounds', label: 'Grounds Maintenance' },
+]
+
+const GROUNDS_SOURCE_FILTERS = [
+  { value: 'all', label: 'All sources' },
+  { value: 'estate_inspection', label: 'Estate inspections' },
+  { value: 'esm', label: 'ESM reports' },
+  { value: 'grounds_form', label: 'Grounds Maintenance form' },
+]
+
+function buildActionsListUrl({ inspectionId, status, q, service, queue, source }) {
   const params = new URLSearchParams()
   if (inspectionId) params.set('inspection_id', inspectionId)
   params.set('status', status || 'active')
   if (q) params.set('q', q)
+  if (service && service !== 'all') params.set('service', service)
+  if (queue) params.set('queue', queue)
+  if (source && source !== 'all') params.set('source', source)
+  params.set('include_review', '1')
   return `/api/actions?${params.toString()}`
+}
+
+function headerCount(response, name) {
+  const value = Number(response.headers.get(name))
+  return Number.isFinite(value) && value >= 0 ? value : 0
 }
 
 const PRIORITY_OPTIONS = ['', 'low', 'medium', 'high', 'urgent']
@@ -82,6 +104,19 @@ export default function ActionsPage() {
   const [message, setMessage] = useState('')
   const [inspectionId, setInspectionId] = useState(null)
   const [statusFilter, setStatusFilter] = useState('active')
+  const [serviceFilter, setServiceFilter] = useState('all')
+  const [queueFilter, setQueueFilter] = useState('')
+  const [sourceFilter, setSourceFilter] = useState('all')
+  const [reviewCounts, setReviewCounts] = useState({
+    needsAction: 0,
+    needsReview: 0,
+    evidence: 0,
+    commentWork: 0,
+    commentSatisfactory: 0,
+    commentStill: 0,
+    yesWithComment: 0,
+    unconfident: 0,
+  })
   const [searchInput, setSearchInput] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
   const [statusTotal, setStatusTotal] = useState(0)
@@ -191,14 +226,27 @@ export default function ActionsPage() {
       try {
         const url = buildActionsListUrl({
           inspectionId,
-          status: statusFilter,
+          status: queueFilter ? 'active' : statusFilter,
           q: searchQuery,
+          service: serviceFilter,
+          queue: queueFilter,
+          source: serviceFilter === 'grounds' ? sourceFilter : 'all',
         })
         const res = await fetch(url, { cache: 'no-store', credentials: 'include' })
         const data = await res.json().catch(() => [])
         const rows = Array.isArray(data) ? data : []
         const headerTotal = Number(res.headers.get('X-Total-Count'))
         setStatusTotal(Number.isFinite(headerTotal) && headerTotal >= 0 ? headerTotal : rows.length)
+        setReviewCounts({
+          needsAction: headerCount(res, 'X-Needs-Action-Count'),
+          needsReview: headerCount(res, 'X-Needs-Review-Count'),
+          evidence: headerCount(res, 'X-Evidence-Only-Count'),
+          commentWork: headerCount(res, 'X-Cleaning-Comment-Work'),
+          commentSatisfactory: headerCount(res, 'X-Cleaning-Comment-Satisfactory'),
+          commentStill: headerCount(res, 'X-Cleaning-Comment-Still-Review'),
+          yesWithComment: headerCount(res, 'X-Cleaning-Yes-Comment-Count'),
+          unconfident: headerCount(res, 'X-Grounds-Unconfident-Count'),
+        })
         const deduped = deduplicateActionRowsById(rows)
         setActions(deduped)
         setSelectedId((current) => {
@@ -217,7 +265,7 @@ export default function ActionsPage() {
     }
 
     loadActions()
-  }, [inspectionId, statusFilter, searchQuery, linkedActionId])
+  }, [inspectionId, statusFilter, searchQuery, linkedActionId, serviceFilter, queueFilter, sourceFilter])
 
   useEffect(() => {
     let cancelled = false
@@ -262,14 +310,27 @@ export default function ActionsPage() {
   const reloadActions = async (nextSelectedId = selectedId) => {
     const url = buildActionsListUrl({
       inspectionId,
-      status: statusFilter,
+      status: queueFilter ? 'active' : statusFilter,
       q: searchQuery,
+      service: serviceFilter,
+      queue: queueFilter,
+      source: serviceFilter === 'grounds' ? sourceFilter : 'all',
     })
     const res = await fetch(url, { cache: 'no-store', credentials: 'include' })
     const data = await res.json().catch(() => [])
     const rows = Array.isArray(data) ? data : []
     const headerTotal = Number(res.headers.get('X-Total-Count'))
     setStatusTotal(Number.isFinite(headerTotal) && headerTotal >= 0 ? headerTotal : rows.length)
+    setReviewCounts({
+      needsAction: headerCount(res, 'X-Needs-Action-Count'),
+      needsReview: headerCount(res, 'X-Needs-Review-Count'),
+      evidence: headerCount(res, 'X-Evidence-Only-Count'),
+      commentWork: headerCount(res, 'X-Cleaning-Comment-Work'),
+      commentSatisfactory: headerCount(res, 'X-Cleaning-Comment-Satisfactory'),
+      commentStill: headerCount(res, 'X-Cleaning-Comment-Still-Review'),
+      yesWithComment: headerCount(res, 'X-Cleaning-Yes-Comment-Count'),
+      unconfident: headerCount(res, 'X-Grounds-Unconfident-Count'),
+    })
     setActions(rows)
     if (nextSelectedId && rows.some((row) => row.id === nextSelectedId)) {
       setSelectedId(nextSelectedId)
@@ -315,9 +376,12 @@ export default function ActionsPage() {
     try {
       const params = new URLSearchParams()
       params.set('format', 'csv')
-      params.set('status', statusFilter || 'active')
+      params.set('status', queueFilter ? 'active' : statusFilter || 'active')
       if (inspectionId) params.set('inspection_id', inspectionId)
       if (searchQuery) params.set('q', searchQuery)
+      if (serviceFilter !== 'all') params.set('service', serviceFilter)
+      if (queueFilter) params.set('queue', queueFilter)
+      if (serviceFilter === 'grounds' && sourceFilter !== 'all') params.set('source', sourceFilter)
       if (filters.dateFrom) params.set('date_from', filters.dateFrom)
       if (filters.dateTo) params.set('date_to', filters.dateTo)
       if (filters.location) params.set('location', filters.location)
@@ -338,6 +402,39 @@ export default function ActionsPage() {
       window.URL.revokeObjectURL(url)
     } catch (err) {
       setError(err?.message || 'Could not export issues')
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  const downloadGroundsReport = async () => {
+    setExporting(true)
+    setError('')
+    try {
+      const params = new URLSearchParams()
+      params.set('format', 'grounds_report')
+      if (inspectionId) params.set('inspection_id', inspectionId)
+      if (sourceFilter !== 'all') params.set('source', sourceFilter)
+      if (filters.dateFrom) params.set('date_from', filters.dateFrom)
+      if (filters.dateTo) params.set('date_to', filters.dateTo)
+      if (filters.location) params.set('location', filters.location)
+      if (filters.person) params.set('person', filters.person)
+      const res = await fetch(`/api/actions?${params.toString()}`, {
+        cache: 'no-store',
+        credentials: 'include',
+      })
+      if (!res.ok) throw new Error('Could not download the Grounds Maintenance report')
+      const blob = await res.blob()
+      const url = window.URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = 'grounds-maintenance-report.csv'
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      window.URL.revokeObjectURL(url)
+    } catch (err) {
+      setError(err?.message || 'Could not download the Grounds Maintenance report')
     } finally {
       setExporting(false)
     }
@@ -450,14 +547,58 @@ export default function ActionsPage() {
         </div>
 
         <div style={statusTabRowStyle}>
-          {LIST_STATUS_FILTERS.map((option) => {
-            const active = statusFilter === option.value
+          {SERVICE_FILTERS.map((option) => {
+            const active = serviceFilter === option.value
             return (
               <button
                 key={option.value}
                 type="button"
                 onClick={() => {
                   setLoading(true)
+                  setServiceFilter(option.value)
+                  if (option.value !== 'grounds') setSourceFilter('all')
+                }}
+                style={statusTabStyle(active)}
+              >
+                {option.label}
+              </button>
+            )
+          })}
+        </div>
+
+        <div style={statusTabRowStyle}>
+          <button
+            type="button"
+            onClick={() => {
+              setLoading(true)
+              setQueueFilter(queueFilter === 'needs_action' ? '' : 'needs_action')
+            }}
+            style={statusTabStyle(queueFilter === 'needs_action')}
+          >
+            Needs action ({reviewCounts.needsAction})
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setLoading(true)
+              setQueueFilter(queueFilter === 'needs_review' ? '' : 'needs_review')
+            }}
+            style={statusTabStyle(queueFilter === 'needs_review')}
+          >
+            Needs review ({reviewCounts.needsReview})
+          </button>
+        </div>
+
+        <div style={statusTabRowStyle}>
+          {LIST_STATUS_FILTERS.map((option) => {
+            const active = !queueFilter && statusFilter === option.value
+            return (
+              <button
+                key={option.value}
+                type="button"
+                onClick={() => {
+                  setLoading(true)
+                  setQueueFilter('')
                   setStatusFilter(option.value)
                 }}
                 style={statusTabStyle(active)}
@@ -467,6 +608,46 @@ export default function ActionsPage() {
             )
           })}
         </div>
+
+        {serviceFilter === 'grounds' ? (
+          <div style={statusTabRowStyle}>
+            {GROUNDS_SOURCE_FILTERS.map((option) => {
+              const active = sourceFilter === option.value
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  onClick={() => {
+                    setLoading(true)
+                    setSourceFilter(option.value)
+                  }}
+                  style={statusTabStyle(active)}
+                >
+                  {option.label}
+                </button>
+              )
+            })}
+            {canExportActions ? (
+              <button type="button" onClick={downloadGroundsReport} disabled={exporting || loading} style={statusTabStyle(false)}>
+                {exporting ? 'Preparing report...' : 'Download Grounds Maintenance report'}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+
+        <p style={{ margin: '0 0 1rem', color: '#64748b', fontSize: '0.875rem' }}>
+          Satisfactory photo evidence stays on the inspection and is not in Needs action or Needs review
+          {reviewCounts.evidence ? ` (${reviewCounts.evidence} clear evidence-only records are still outstanding).` : '.'}
+          {serviceFilter !== 'grounds' ? (
+            <>
+              {' '}Cleaning Yes-with-comment preview, not applied to any record: {reviewCounts.commentWork} look like work is needed, {reviewCounts.commentSatisfactory} describe satisfactory work, and {reviewCounts.commentStill} still need a person to decide
+              {reviewCounts.yesWithComment ? ` (${reviewCounts.yesWithComment} comments).` : '.'}
+            </>
+          ) : null}
+          {serviceFilter === 'grounds' && reviewCounts.unconfident
+            ? ` ${reviewCounts.unconfident} historic notes mention grounds but were not classified confidently, so they are not in this queue. They are listed in the report.`
+            : ''}
+        </p>
 
         <div style={filterGroupStyle}>
           <label htmlFor="issue-search" style={filterLabelStyle}>
@@ -642,6 +823,7 @@ export default function ActionsPage() {
                   </div>
                   <div style={{ marginTop: '0.35rem', color: '#334155', fontSize: '0.875rem' }}>
                     Assigned: {notRecorded(display.assignedTo)} | Priority: {notRecorded(display.priority)}
+                    {a.expected_completion_date ? ` | Due: ${display.targetCompletionDate}` : ''}
                     {display.jobNumber ? ` | Job: ${display.jobNumber}` : ''}
                     {a.completed_at ? ` | Completed: ${display.completionDate}` : ''}
                     {display.hasPhoto ? ' | Photo attached' : ''}
