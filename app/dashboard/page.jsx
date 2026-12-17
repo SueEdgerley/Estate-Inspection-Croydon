@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { SignedIn, SignedOut, SignInButton, useAuth } from '@clerk/nextjs'
 import { photobook } from '../../lib/photobook-theme'
 import { HOME_PERIOD_PRESETS } from '@/lib/analytics-date-presets'
+import { formatDateOnlyEnGb } from '@/lib/date-only'
 
 const EMPTY_OVERVIEW = {
   applied: { preset: 'month', label: 'This month', dateFrom: '', dateTo: '', rangeLabel: 'This month' },
@@ -25,7 +26,7 @@ const EMPTY_OVERVIEW = {
 function formatShortDate(value) {
   if (!value) return '—'
   const d = new Date(value)
-  if (Number.isNaN(d.getTime())) return String(value).slice(0, 10)
+  if (Number.isNaN(d.getTime())) return '—'
   return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
 }
 
@@ -340,7 +341,7 @@ export default function DashboardHome() {
                       {overview.latestOpenActions.map((row) => (
                         <li key={row.id} style={{ ...rowStyle, alignItems: 'flex-start', flexDirection: 'column', gap: '0.25rem' }}>
                           <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', gap: '0.75rem' }}>
-                            <Link href={links.actions} style={{ ...linkStyle, fontWeight: 600 }}>
+                            <Link href={`/actions?action_id=${encodeURIComponent(row.id)}`} style={{ ...linkStyle, fontWeight: 600 }}>
                               {row.title}
                             </Link>
                             {row.isOverdue ? (
@@ -353,7 +354,7 @@ export default function DashboardHome() {
                             {formatStatus(row.status)}
                             {' · '}
                             {formatPriority(row.priority)}
-                            {row.expectedCompletionDate ? ` · due ${formatShortDate(row.expectedCompletionDate)}` : ''}
+                            {row.expectedCompletionDate ? ` · due ${formatDateOnlyEnGb(row.expectedCompletionDate)}` : ''}
                           </div>
                         </li>
                       ))}

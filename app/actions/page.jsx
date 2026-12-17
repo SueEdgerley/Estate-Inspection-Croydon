@@ -13,6 +13,7 @@ import { deduplicateActionRowsById } from '@/lib/deduplicate-actions'
 import { filterActionsForView } from '@/lib/action-list-view-filters'
 import { roleMayExportActionList } from '@/lib/action-export-access'
 import { loadIssueRecipientPeople } from '@/lib/issue-recipient-people'
+import { chooseFilteredActionId, chooseOpenActionId } from '@/lib/open-action-selection'
 
 const STATUS_OPTIONS = [
   { value: 'open', label: 'Open' },
@@ -99,6 +100,8 @@ export default function ActionsPage() {
   const [exporting, setExporting] = useState(false)
   const [canExportActions, setCanExportActions] = useState(false)
   const [linkedActionId, setLinkedActionId] = useState('')
+  const [linkedAction, setLinkedAction] = useState(null)
+  const [linkedActionStatus, setLinkedActionStatus] = useState('idle')
   const [mustScopeToOwnRecords, setMustScopeToOwnRecords] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
@@ -172,13 +175,21 @@ export default function ActionsPage() {
     }))
   }, [uniqueActions])
 
-  const selectedAction = filteredActions.find((action) => action.id === selectedId) || null
+  const selectedAction =
+    filteredActions.find((action) => action.id === selectedId) ||
+    uniqueActions.find((action) => action.id === selectedId) ||
+    (linkedAction && linkedAction.id === selectedId ? linkedAction : null)
+  const selectedOutsideList = Boolean(
+    selectedAction && linkedActionId && selectedId === linkedActionId && !filteredActions.some((action) => action.id === selectedId)
+  )
 
   useEffect(() => {
-    if (!selectedId) return
-    if (filteredActions.some((action) => action.id === selectedId)) return
-    setSelectedId(filteredActions[0]?.id || '')
-  }, [filteredActions, selectedId])
+    setSelectedId((current) => chooseFilteredActionId({
+      selectedId: current,
+      linkedActionId,
+      filteredIds: filteredActions.map((action) => action.id),
+    }))
+  }, [filteredActions, linkedActionId])
 
   useEffect(() => {
     let cancelled = false
@@ -208,10 +219,46 @@ export default function ActionsPage() {
     const actionId = params.get('action_id') || ''
     if (actionId) {
       setLinkedActionId(actionId)
-      setStatusFilter('all')
+      setSelectedId(actionId)
     }
     setInspectionId(params.get('inspection_id') || '')
   }, [])
+
+  useEffect(() => {
+    if (!linkedActionId) {
+      setLinkedAction(null)
+      setLinkedActionStatus('idle')
+      return
+    }
+    let cancelled = false
+    setLinkedActionStatus('loading')
+    async function loadLinkedAction() {
+      try {
+        const res = await fetch(`/api/actions/${encodeURIComponent(linkedActionId)}`, {
+          cache: 'no-store',
+          credentials: 'include',
+        })
+        const data = await res.json().catch(() => null)
+        if (cancelled) return
+        if (!res.ok || !data?.id) {
+          setLinkedAction(null)
+          setLinkedActionStatus('unavailable')
+          return
+        }
+        setLinkedAction(data)
+        setLinkedActionStatus('ready')
+      } catch {
+        if (!cancelled) {
+          setLinkedAction(null)
+          setLinkedActionStatus('unavailable')
+        }
+      }
+    }
+    loadLinkedAction()
+    return () => {
+      cancelled = true
+    }
+  }, [linkedActionId])
 
   useEffect(() => {
     const handle = window.setTimeout(() => {
@@ -249,14 +296,12 @@ export default function ActionsPage() {
         })
         const deduped = deduplicateActionRowsById(rows)
         setActions(deduped)
-        setSelectedId((current) => {
-          if (linkedActionId && deduped.some((row) => row.id === linkedActionId)) return linkedActionId
-          if (current && deduped.some((row) => row.id === current)) return current
-          if (deduped.length > 0 && typeof window !== 'undefined' && window.innerWidth >= 900) {
-            return deduped[0].id
-          }
-          return ''
-        })
+        setSelectedId((current) => chooseOpenActionId({
+          linkedActionId,
+          currentId: current,
+          visibleIds: deduped.map((row) => row.id),
+          wideLayout: typeof window !== 'undefined' && window.innerWidth >= 900,
+        }))
       } catch (error) {
         console.error('Error loading actions:', error)
       } finally {
@@ -843,8 +888,20 @@ export default function ActionsPage() {
               saving={saving}
               error={error}
               message={message}
+              notice={selectedOutsideList ? 'This issue is outside the current list. The details are for the issue you opened.' : ''}
               onClose={closeDetail}
             />
+          ) : linkedActionId && selectedId === linkedActionId && linkedActionStatus === 'unavailable' ? (
+            <aside style={detailStyle}>
+              <h2 style={{ margin: '0 0 0.5rem', color: '#111827', fontSize: '1.15rem' }}>Issue unavailable</h2>
+              <p style={{ margin: 0, color: '#334155', lineHeight: 1.5 }}>
+                This issue could not be opened. It may have been removed, or you do not have access to it.
+              </p>
+            </aside>
+          ) : linkedActionId && selectedId === linkedActionId && linkedActionStatus === 'loading' ? (
+            <aside style={detailStyle}>
+              <p style={{ margin: 0, color: '#64748b' }}>Opening this issue…</p>
+            </aside>
           ) : null}
         </div>
       )}
@@ -852,7 +909,7 @@ export default function ActionsPage() {
   )
 }
 
-function ActionDetail({ action, form, people, setField, saveAction, saving, error, message, onClose }) {
+function ActionDetail({ action, form, people, setField, saveAction, saving, error, message, notice, onClose }) {
   const display = buildActionDisplay(action)
   const photos = display.photoUrls
 
@@ -869,6 +926,8 @@ function ActionDetail({ action, form, people, setField, saveAction, saving, erro
         </div>
         <button type="button" onClick={onClose} style={closeButtonStyle}>Close</button>
       </div>
+
+      {notice ? <p style={linkedNoticeStyle}>{notice}</p> : null}
 
       <section style={sectionStyle}>
         <h3 style={sectionHeadingStyle}>Inspection context</h3>
@@ -1128,6 +1187,16 @@ const statusBadgeStyle = {
   color: '#1d4ed8',
   fontSize: '0.8rem',
   fontWeight: 700,
+}
+
+const linkedNoticeStyle = {
+  margin: '0 0 0.75rem',
+  color: '#1e3a8a',
+  background: '#eff6ff',
+  border: '1px solid #bfdbfe',
+  borderRadius: '0.5rem',
+  padding: '0.75rem 0.9rem',
+  lineHeight: 1.45,
 }
 
 const detailStyle = {
