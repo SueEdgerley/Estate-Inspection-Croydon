@@ -7,6 +7,7 @@ import {
   actionInRepairsQueue,
   duplicateIdsByAction,
   isRepairsContactAccess,
+  mayOpenRepairsQueue,
   personIsRepairsMailbox,
   repairsProgressRejection,
   repairsQueueStatusSql,
@@ -54,6 +55,8 @@ describe('Repairs Contact job title', () => {
     const admin = getRoleUiFlags('admin', false, 'Repairs Contact')
     assert.equal(admin.isFullAdmin, true)
     assert.equal(admin.nav.settings, true)
+    assert.equal(admin.nav.repairsQueue, true)
+    assert.equal(admin.nav.repairsInspector, true)
   })
 
   it('applies the restriction only when the job title is Repairs Contact', () => {
@@ -62,6 +65,11 @@ describe('Repairs Contact job title', () => {
     assert.equal(isRepairsContactAccess({ systemRole: 'user', jobTitle: 'caretaker', clerkIsAdmin: false }), false)
     assert.equal(isRepairsContactAccess({ systemRole: 'owner', jobTitle: 'repairs_contact', clerkIsAdmin: false }), false)
     assert.equal(isRepairsContactAccess({ systemRole: 'admin', jobTitle: 'repairs_contact', clerkIsAdmin: false }), false)
+    assert.equal(mayOpenRepairsQueue({ systemRole: 'admin', jobTitle: 'caretaker', clerkIsAdmin: false }), true)
+    assert.equal(mayOpenRepairsQueue({ systemRole: 'owner', jobTitle: '', clerkIsAdmin: false }), true)
+    assert.equal(mayOpenRepairsQueue({ systemRole: 'user', jobTitle: 'repairs_contact', clerkIsAdmin: false }), true)
+    assert.equal(mayOpenRepairsQueue({ systemRole: 'user', jobTitle: 'repairs_officer', clerkIsAdmin: false }), false)
+    assert.equal(mayOpenRepairsQueue({ systemRole: 'user', jobTitle: 'caretaker', clerkIsAdmin: false }), false)
   })
 })
 

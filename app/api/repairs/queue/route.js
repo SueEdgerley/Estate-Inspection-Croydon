@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { auth } from '@clerk/nextjs/server'
 import { ensureDatabase, getPgUrl } from '@/lib/db'
 import { getAppRoleContextForClerkUser } from '@/lib/app-role-access'
-import { isRepairsContactAccess } from '@/lib/repairs-contact-rules'
+import { mayOpenRepairsQueue } from '@/lib/repairs-contact-rules'
 import {
   listRepairsQueue,
   repairsMailboxError,
@@ -19,7 +19,7 @@ export async function GET(request) {
   await ensureDatabase()
 
   const roleCtx = await getAppRoleContextForClerkUser(userId)
-  if (!isRepairsContactAccess(roleCtx)) {
+  if (!mayOpenRepairsQueue(roleCtx)) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
   }
 
