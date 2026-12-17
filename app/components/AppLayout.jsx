@@ -20,6 +20,7 @@ const ALL_NAV_ITEMS = [
   { href: '/inspections', label: 'Manage Inspections', navKey: 'inspections' },
   { href: '/actions', label: 'Issues / Actions', navKey: 'actions' },
   { href: '/repairs-inspector', label: 'Repairs Updates', navKey: 'repairsInspector' },
+  { href: '/repairs', label: 'Repairs queue', navKey: 'repairsQueue' },
   { href: '/repairs-inspector/new', label: 'Repairs Form', navKey: 'repairsInspectorForm' },
   { href: '/templates', label: 'Forms', navKey: 'templates' },
   { href: '/caretaker/my-inspections', label: 'My inspections', navKey: 'myInspections' },
@@ -147,6 +148,7 @@ export default function AppLayout({ children }) {
       )
     }
     if (href === '/repairs-inspector') return pathname === '/repairs-inspector'
+    if (href === '/repairs') return pathname === '/repairs'
     return pathname?.startsWith(href)
   }
 

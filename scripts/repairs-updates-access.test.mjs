@@ -108,4 +108,5 @@ test('server routes keep the repairs queue and the personal read check', () => {
   assert.match(access, /identityOwnsInspection\(viewer\.personalIdentity/)
   assert.match(queuePage, /\/api\/repairs\/queue/)
   assert.match(queueRoute, /listRepairsQueue/)
+  assert.match(queueRoute, /mayOpenRepairsQueue/)
 })
