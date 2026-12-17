@@ -17,6 +17,7 @@ import {
 } from '@/lib/inspection-filters'
 import { WORK_TYPE_VALUES, workTypeLabel } from '@/lib/inspection-work-types'
 import { sqlOutstandingActionNotSuperseded } from '@/lib/superseded-records'
+import { toDateOnly } from '@/lib/date-only'
 
 // Match /api/dashboard auth: system role or operational job titles.
 const ALLOWED_DASHBOARD_JOB_TITLES = ['caretaker', 'housing_officer', 'housing_team_manager', 'esm']
@@ -436,9 +437,7 @@ export async function GET(request) {
         title: row.title || 'Untitled action',
         status: row.status || 'open',
         priority: row.priority || null,
-        expectedCompletionDate: row.expected_completion_date
-          ? String(row.expected_completion_date).slice(0, 10)
-          : null,
+        expectedCompletionDate: toDateOnly(row.expected_completion_date),
         createdAt: row.created_at || null,
         assignedTo: row.assigned_to || null,
         locationLabel: row.location_display || 'Location pending',
