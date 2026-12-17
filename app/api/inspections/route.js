@@ -74,6 +74,7 @@ import {
   loadCaretakerEstatesMailboxInspection,
 } from '@/lib/caretaker-estates-mailbox-notification'
 import { deliverCaretakerEstatesMailboxNotification } from '@/lib/caretaker-estates-mailbox-action'
+import { shouldCreateCaretakerSection2PhotoAction } from '@/lib/caretaker-section2-photo-action'
 import { deriveInspectionWorkType } from '@/lib/inspection-work-types'
 import { packNvWizardExtras, unpackNvWizardNotes } from '@/lib/nv-notes-pack'
 import { isNeighbourhoodVoiceTemplateVersion } from '@/lib/neighbourhood-voice-question-schema'
@@ -273,7 +274,16 @@ function collectCaretakerEmailNotifications({ template, answers, answerExtras, i
         photoUrls,
       }
 
-      if (sectionNo === 2 && partNo >= 1 && partNo <= 5 && photoUrls.length > 0) {
+      if (
+        sectionNo === 2 &&
+        partNo >= 1 &&
+        partNo <= 5 &&
+        shouldCreateCaretakerSection2PhotoAction({
+          answer,
+          comment,
+          photoCount: photoUrls.length,
+        })
+      ) {
         notifications.push({ ...base, to: CARETAKER_SECTION_2_EMAIL, routing: 'caretaker_section_2_photo' })
       }
       if (sectionNo === 2 && partNo === 6 && photoUrls.length > 0 && inspectorEmail) {
