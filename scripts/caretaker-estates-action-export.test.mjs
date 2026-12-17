@@ -497,7 +497,7 @@ describe('issues export', () => {
     const route = readFileSync(new URL('../app/api/actions/route.js', import.meta.url), 'utf8')
     const page = readFileSync(new URL('../app/actions/page.jsx', import.meta.url), 'utf8')
     assert.match(route, /roleMayExportActionList\(roleCtx\.normalized, roleCtx\.clerkIsAdmin\)/)
-    assert.match(route, /filterActionsForView\(dedupedRows/)
+    assert.match(route, /filterActionsForView\(viewRows/)
     assert.match(route, /format'\) === 'csv'/)
     assert.doesNotMatch(route, /LIMIT\s+\$\{/)
     assert.match(page, /Export to Excel \(CSV\)/)
