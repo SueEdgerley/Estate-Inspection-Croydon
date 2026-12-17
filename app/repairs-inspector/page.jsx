@@ -120,6 +120,7 @@ export default function RepairsInspectorFormPage() {
   const [pageSize, setPageSize] = useState(25)
   const [total, setTotal] = useState(0)
   const [inProgressTotal, setInProgressTotal] = useState(0)
+  const [statusTotals, setStatusTotals] = useState(null)
   const [canUpdate, setCanUpdate] = useState(false)
   const [reader, setReader] = useState(null)
   const [blocked, setBlocked] = useState(false)
@@ -169,6 +170,7 @@ export default function RepairsInspectorFormPage() {
         setPage(1)
         setPageSize(data.length || 25)
         setInProgressTotal(data.filter((action) => normalizeStatus(action.status) === 'in_progress').length)
+        setStatusTotals(null)
         setCanUpdate(true)
         setReader(null)
         setBlocked(false)
@@ -181,7 +183,8 @@ export default function RepairsInspectorFormPage() {
       setTotal(Number(data.total || 0))
       setPage(Number(data.page || 1))
       setPageSize(Number(data.pageSize || 25))
-      setInProgressTotal(Number(data.inProgressTotal || 0))
+      setInProgressTotal(Number(data.statusTotals?.in_progress ?? data.inProgressTotal ?? 0))
+      setStatusTotals(data.statusTotals && typeof data.statusTotals === 'object' ? data.statusTotals : null)
       setCanUpdate(data.canUpdate !== false)
       setReader(data.reader || null)
       setBlocked(data.blocked === true)
@@ -309,8 +312,8 @@ export default function RepairsInspectorFormPage() {
           In progress: {loading ? '…' : inProgressTotal}
         </p>
         <p style={{ margin: '0.35rem 0 0', color: '#4b5563' }}>
-          This total is every in-progress repair you can open, including repairs on later pages.
-          Search and the status tabs do not change it.
+          Each status button counts every repair you can open in that status, including repairs on later pages.
+          Search does not change those totals. The line under Search counts the repairs in the list you are looking at.
         </p>
         {reader === 'caretaker' ? (
           <p style={{ margin: '0.35rem 0 0', color: '#4b5563' }}>
@@ -346,7 +349,7 @@ export default function RepairsInspectorFormPage() {
                 cursor: 'pointer',
               }}
             >
-              {option.label}
+              {option.label}{statusTotals ? ` ${Number(statusTotals[option.value] || 0)}` : ''}
             </button>
           )
         })}
