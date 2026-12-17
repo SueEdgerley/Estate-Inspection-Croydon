@@ -10,6 +10,7 @@ import {
   raisedRepairVisibilitySql,
   repairsUpdatesCanUpdate,
   repairsUpdatesStatements,
+  repairsUpdatesStatusCountColumns,
 } from '../lib/repairs-updates-access.js'
 
 const alex = buildOwnRecordIdentity({
@@ -55,6 +56,24 @@ test('the in-progress total ignores the status tab, search, and inspection filte
   assert.equal(statements.directParams.at(-1), 'repair-other')
   assert.doesNotMatch(statements.directWhere, /created_at|submitted_at/)
   assert.doesNotMatch(statements.listWhere, /created_at >|submitted_at >/)
+})
+
+test('status buttons count the whole accessible list and ignore search', () => {
+  const columns = repairsUpdatesStatusCountColumns()
+  assert.match(columns, /AS "active"/)
+  assert.match(columns, /AS "open"/)
+  assert.match(columns, /AS "in_progress"/)
+  assert.match(columns, /AS "completed"/)
+  assert.match(columns, /AS "closed"/)
+  assert.match(columns, /AS "all"/)
+  assert.match(columns, /'open', 'in_progress', 'in progress'/)
+  assert.doesNotMatch(columns, /ILIKE|inspection_id/)
+  const route = readFileSync(new URL('../app/api/repairs-inspector/actions/route.js', import.meta.url), 'utf8')
+  const page = readFileSync(new URL('../app/repairs-inspector/page.jsx', import.meta.url), 'utf8')
+  assert.match(route, /countStatusTotals\(visibility\.sql, visibility\.params\)/)
+  assert.match(route, /statusTotals/)
+  assert.match(page, /statusTotals\[option\.value\]/)
+  assert.match(page, /Showing \$\{total === 0 \? 0 : \(page - 1\) \* pageSize \+ 1\}/)
 })
 
 test('caretakers can save inspection answers and cannot file a repair progress update', () => {

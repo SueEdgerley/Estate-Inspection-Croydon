@@ -13,9 +13,12 @@ import {
 import { loadOwnRecordIdentity, loadScopedOperationalIdentity, operationalActionVisibilitySql } from '@/lib/own-record-scope'
 import {
   raisedRepairVisibilitySql,
+  emptyRepairsStatusTotals,
   repairsUpdatesCanUpdate,
   repairsUpdatesReadRole,
+  repairsUpdatesStatusCountColumns,
   repairsUpdatesStatements,
+  REPAIR_RECORD_SQL,
 } from '@/lib/repairs-updates-access'
 
 export const runtime = 'nodejs'
@@ -63,6 +66,7 @@ function emptyPayload({ reader, canUpdate, blocked = false, status = 'active' })
     page: 1,
     pageSize: 25,
     inProgressTotal: 0,
+    statusTotals: emptyRepairsStatusTotals(),
     status,
     canUpdate,
     reader,
@@ -108,6 +112,37 @@ async function selectRows(whereSql, params, orderLimit) {
     }
   }
   throw lastError
+}
+
+function statusTotalsFromRow(row) {
+  const totals = emptyRepairsStatusTotals()
+  if (!row) return totals
+  for (const key of Object.keys(totals)) totals[key] = Number(row[key] || 0)
+  return totals
+}
+
+async function countStatusTotals(visibilitySql, params) {
+  const text = `
+    SELECT ${repairsUpdatesStatusCountColumns()}
+    FROM actions a
+    LEFT JOIN inspections i ON i.id = a.inspection_id
+    LEFT JOIN estates e ON e.id = i.estate_id
+    LEFT JOIN blocks b ON b.id = COALESCE(a.block_id, i.block_id)
+    WHERE (${visibilitySql})
+      AND ${REPAIR_RECORD_SQL}
+      /*superseded*/
+  `
+  try {
+    const result = await sql.query(
+      text.replace('/*superseded*/', 'AND a.superseded_by IS NULL AND i.superseded_by IS NULL'),
+      params
+    )
+    return statusTotalsFromRow(result.rows[0])
+  } catch (error) {
+    if (error?.code !== '42703') throw error
+    const result = await sql.query(text.replace('/*superseded*/', ''), params)
+    return statusTotalsFromRow(result.rows[0])
+  }
 }
 
 async function countRows(whereSql, params) {
@@ -189,7 +224,8 @@ export async function GET(request) {
       }))
     }
 
-    const inProgressTotal = await countRows(statements.progressWhere, statements.progressParams)
+    const statusTotals = await countStatusTotals(visibility.sql, visibility.params)
+    const inProgressTotal = statusTotals.in_progress
     const total = await countRows(statements.listWhere, statements.listParams)
     const pageCount = Math.max(1, Math.ceil(total / statements.pageSize))
     const currentPage = Math.min(statements.page, pageCount)
@@ -216,6 +252,7 @@ export async function GET(request) {
       page: currentPage,
       pageSize: statements.pageSize,
       inProgressTotal,
+      statusTotals,
       status: statements.status,
       canUpdate,
       reader,
